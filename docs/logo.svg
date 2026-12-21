@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Four storage shards with two recovered shards</title>
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#4f6fa8" d="M31 24H20V100H31M97 24H108V72"/>
+    <g stroke="#7fa7ff">
+      <rect x="38" y="34" width="20" height="20" rx="4"/>
+      <rect x="70" y="34" width="20" height="20" rx="4"/>
+      <rect x="38" y="66" width="20" height="20" rx="4" stroke-dasharray="4 8"/>
+      <rect x="70" y="66" width="20" height="20" rx="4" stroke-dasharray="4 8"/>
+    </g>
+    <path stroke="#5fe3a1" d="m80 101 8 8 22-25"/>
+  </g>
+</svg>

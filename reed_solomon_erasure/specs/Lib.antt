@@ -1,0 +1,6 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod StripeCode
+pub mod Lemmas
+unfoldable pub from StripeCode use *

@@ -1,0 +1,171 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from RattleGenerated.Prelude use
+    inl, inr, Bool, List, None, Option, Some, [], bit_xor, cond, drop, eqb, false, leb, length, ltb, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use suc, zero
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+use Rattle.reed_solomon_erasure.crate.contracts as ct
+from Rattle.reed_solomon_erasure.specs use twice, three, parity, point, Bytes, Column, Mapped, at
+from Rattle.reed_solomon_erasure.crate.needs use
+    transform-columns-preserved-goal, parity-returns-goal,
+    div2-returns-goal,
+    div3-returns-goal,
+    restore-returns-then-mode-eq2-goal,
+    restore-returns-then-mode-eq3-goal,
+    restore-returns-then-mode-eq4-goal,
+    restore-returns-then-mode-eq5-goal,
+    restore-returns-goal
+
+from Rattle.reed_solomon_erasure.specs.Lemmas use unique, same
+from Rattle.reed_solomon_erasure.crate.needs use
+    impl-ReedSolomon-verify-returns-clause-valid-goal, impl-ReedSolomon-rebuild-returns-clause-exact-goal
+pub ruleset default_tactic = (with_elements)
+
+-- Finite proof of both 256-entry inverse maps, instantiated on the actual
+-- constants in the Rattle program.
+abbrev pub checks : ℕ → (ℕ → ℕ) → List ℕ → Bool
+checks zero mul table = true
+checks (suc n) mul table = eqb (get_or table (mul n) 0) n && checks n mul table
+
+pub second {𝓁} : checks 256 twice (ct.DIV2-value {𝓁}) ≡ true
+second = refl
+
+pub third {𝓁} : checks 256 three (ct.DIV3-value {𝓁}) ≡ true
+third = refl
+
+pub inverse : (n : ℕ) (mul : ℕ → ℕ) (table : List ℕ) (x : ℕ)
+    → x < n → checks n mul table ≡ true → get_or table (mul x) 0 ≡ x
+inverse zero mul table x wrong _ = absurd (omega wrong)
+inverse (suc n) mul table x bound checked =
+    let cases : (x ≡ n) ⊎ (x < n) = omega bound in
+    elim cases [
+      inl last ↦ grind only (last, checked)
+    | inr earlier ↦ inverse n mul table x earlier (grind only checked)
+    ]
+
+xor_back : (a b : ℕ) → bit_xor b (bit_xor a b) ≡ a
+xor_back a b = rw (native.Bits.bit_xor_comm a b) (native.Bits.bit_xor_cancel_left b a)
+
+q_formula : (a b : ℕ) → bit_xor a (three (bit_xor a b)) ≡ bit_xor b (twice (bit_xor a b))
+q_formula a b =
+    rw (sym (native.Bits.bit_xor_assoc a (bit_xor a b) (twice (bit_xor a b))),
+      native.Bits.bit_xor_cancel_left a b) refl
+
+spread : (a b t : ℕ) → bit_xor (bit_xor a t) (bit_xor b t) ≡ bit_xor a b
+spread a b t =
+    rw (native.Bits.bit_xor_assoc a t (bit_xor b t), xor_back b t) refl
+
+pub parity-returns {𝓁} : parity-returns-goal {𝓁}
+parity-returns known = grind (q_formula known.args.a known.args.b)
+
+pub div2-returns {𝓁} : div2-returns-goal {𝓁}
+div2-returns known x bound is =
+    let table = ct.DIV2-value {𝓁} in
+    let at_y = get_elem?-eq-get_or table 0 {n = known.args.y} (omega known.ranges.y) in
+    grind only (is, at_y, known.element-value.is, inverse 256 twice table x bound (second {𝓁}))
+
+pub div3-returns {𝓁} : div3-returns-goal {𝓁}
+div3-returns known x bound is =
+    let table = ct.DIV3-value {𝓁} in
+    let at_y = get_elem?-eq-get_or table 0 {n = known.args.y} (omega known.ranges.y) in
+    grind only (is, at_y, known.element-value.is, inverse 256 three table x bound (third {𝓁}))
+
+pub restore-returns-then-mode-eq2 {𝓁} : restore-returns-then-mode-eq2-goal {𝓁}
+restore-returns-then-mode-eq2 known a b small_a small_b pair =
+    let d = bit_xor a b in
+    let small = native.Bits.bit_xor-lt-two-pow 8 a b small_a small_b in
+    let value = known.div2.ensures.value d small
+      (grind (native.Bits.bit_xor_cancel_left a (twice d))) in
+    grind (value, native.Bits.bit_xor_cancel_left a b)
+
+pub restore-returns-then-mode-eq3 {𝓁} : restore-returns-then-mode-eq3-goal {𝓁}
+restore-returns-then-mode-eq3 known a b small_a small_b pair =
+    let d = bit_xor a b in
+    let small = native.Bits.bit_xor-lt-two-pow 8 a b small_a small_b in
+    let value = known.div3.ensures.value d small
+      (grind (native.Bits.bit_xor_cancel_left a (three d))) in
+    grind (value, native.Bits.bit_xor_cancel_left a b)
+
+pub restore-returns-then-mode-eq4 {𝓁} : restore-returns-then-mode-eq4-goal {𝓁}
+restore-returns-then-mode-eq4 known a b small_a small_b pair =
+    let d = bit_xor a b in
+    let small = native.Bits.bit_xor-lt-two-pow 8 a b small_a small_b in
+    let value = known.div3-then-mode-eq4.ensures.value d small
+      (grind (native.Bits.bit_xor_assoc b a (twice d), native.Bits.bit_xor_comm b a)) in
+    grind (value, xor_back a b)
+
+pub restore-returns-then-mode-eq5 {𝓁} : restore-returns-then-mode-eq5-goal {𝓁}
+restore-returns-then-mode-eq5 known a b small_a small_b pair =
+    let d = bit_xor a b in
+    let small = native.Bits.bit_xor-lt-two-pow 8 a b small_a small_b in
+    let value = known.div2-then-mode-eq5.ensures.value d small
+      (grind (q_formula a b, native.Bits.bit_xor_cancel_left b (twice d))) in
+    grind (value, xor_back a b)
+
+pub restore-returns {𝓁} : restore-returns-goal {𝓁}
+restore-returns known a b small_a small_b pair =
+    let t = twice (bit_xor a b) in
+    grind (q_formula a b, spread a b t, native.Bits.bit_xor_cancel_right a t, native.Bits.bit_xor_cancel_right b t)
+
+last : (xs : List ℕ) (b i : ℕ) → length xs ≡ i → get_or (xs ++ [ b ]) i 0 ≡ b
+last xs b i len =
+    let offset : i - length xs ≡ 0 = omega len in
+    rw (native.List.get_or-append_right xs [ b ] 0 i (omega len), offset) refl
+
+more : (mode k : ℕ) (x y u v : Bytes) (a b : ℕ)
+    → Mapped mode k x y u v → Column mode (at x k) (at y k) a b
+    → Mapped mode (k + 1) x y (u ++ [ a ]) (v ++ [ b ])
+more mode k x y u v a b old current =
+    (grind only (old.0, lengths), grind only (old.1, lengths), λ i small.
+      let cases : (i ≡ k) ⊎ (i < k) = omega small in
+      elim cases [
+        inl end ↦ rw (end, last u a k old.0, last v b k old.1) current
+      | inr earlier ↦ rw (native.List.get_or-append u [ a ] 0 i (omega (earlier, old.0)),
+          native.List.get_or-append v [ b ] 0 i (omega (earlier, old.1))) (old.2 i earlier)
+      ])
+
+pub transform-columns-preserved {𝓁} : transform-columns-preserved-goal {𝓁}
+transform-columns-preserved known =
+    let k = known.columns.i in
+    let x = known.args.left.now in
+    let y = known.args.right.now in
+    let pair = known.if-mode-eq0 in
+    let one : Column known.args.mode (at x k) (at y k) pair.value-field-0 pair.value-field-1 =
+        grind (get_elem?-eq-get_or x 0 {n = k} grind, get_elem?-eq-get_or y 0 {n = k} grind) in
+    (grind, rw (known.push.ensures.value, known.push-2.ensures.value, known.i.is)
+      (more known.args.mode k x y known.columns.u known.columns.v pair.value-field-0 pair.value-field-1
+        known.columns.invariant.1 one))
+
+pub impl-ReedSolomon-verify-returns-clause-valid {𝓁} : impl-ReedSolomon-verify-returns-clause-valid-goal {𝓁}
+impl-ReedSolomon-verify-returns-clause-valid known =
+    let pair = known.in_ok-first.field-0 in
+    let encoded = known.encode-first.ensures.code pair known.in_ok-first.is in
+    (grind (with_elements), λ correct.
+      let equal = unique known.args.a.now known.args.b.now pair.0 pair.1 known.args.p.now known.args.q.now
+        encoded correct in
+      grind (with_elements, equal))
+
+pub impl-ReedSolomon-rebuild-returns-clause-exact {𝓁} : impl-ReedSolomon-rebuild-returns-clause-exact-goal {𝓁}
+impl-ReedSolomon-rebuild-returns-clause-exact known s valid given =
+    let pair = known.in_ok-a.field-0 in
+    let checks_ = known.in_ok-p.field-0 in
+    let map_ = known.transform-a.ensures.maps pair known.in_ok-a.is in
+    let restored = same known.args.mode known.args.left.now known.args.right.now pair.0 pair.1 s
+      known.requires valid given map_.1 in
+    let encoded = known.encode-p.ensures.code checks_ known.in_ok-p.is in
+    let control = unique s.0 s.1 checks_.0 checks_.1 s.2 s.3
+      (rw (sym restored.0, sym restored.1, sym known.as_slice.ensures.value, sym known.as_slice-2.ensures.value) encoded)
+      valid in
+    grind only (restored, control)

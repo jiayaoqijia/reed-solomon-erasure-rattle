@@ -1,0 +1,88 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A systematic [4,2] code. Per column, the data are the evaluations at 0
+-- and 1 of a linear polynomial. Its values at 2 and 3 are the two checks.
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_xor, cond, eqb, false, leb, length, ltb, true, ℕ,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use get_or
+from RattleOwnership.References use RefValue
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub Stripe : Type 0
+Stripe = Bytes × Bytes × Bytes × Bytes
+
+-- The eight bits are coefficients in increasing order. Multiplication
+-- by X modulo X^8 + X^4 + X^3 + X^2 + 1 reduces the carry by 0x1d.
+abbrev pub twice : ℕ → ℕ
+twice x = cond (ltb x 128) (2 * x) (bit_xor (2 * x % 256) 29)
+
+abbrev pub three : ℕ → ℕ
+three x = bit_xor x (twice x)
+
+abbrev pub parity : ℕ → ℕ → ℕ × ℕ
+parity a b = (bit_xor a (twice (bit_xor a b)), bit_xor a (three (bit_xor a b)))
+
+-- Six survivor pairs in lexicographic order.
+abbrev pub select : {A : Type 0} → ℕ → A → A → A → A → A × A
+select mode a b p q =
+    cond (eqb mode 1) (a, b)
+    (cond (eqb mode 2) (a, p)
+    (cond (eqb mode 3) (a, q)
+    (cond (eqb mode 4) (b, p)
+    (cond (eqb mode 5) (b, q) (p, q)))))
+
+abbrev pub point : ℕ → ℕ → ℕ → ℕ × ℕ
+point mode a b = select mode a b (parity a b).0 (parity a b).1
+
+abbrev pub Fits : Bytes → Bytes → Type 0
+Fits a b = (0 < length a) × (length a ≡ length b)
+
+abbrev pub at : Bytes → ℕ → ℕ
+at xs i = get_or xs i 0
+
+abbrev pub Code : Stripe → Type 0
+Code s =
+    Fits s.0 s.1 × (length s.2 ≡ length s.0) × (length s.3 ≡ length s.0)
+    × ((i : ℕ) → i < length s.0 →
+       (at s.0 i < 256) × (at s.1 i < 256)
+       × (parity (at s.0 i) (at s.1 i) ≡ (at s.2 i, at s.3 i)))
+
+abbrev pub Pair : ℕ → Bytes → Bytes → Stripe → Type 0
+Pair mode x y s = select mode s.0 s.1 s.2 s.3 ≡ (x, y)
+
+-- One pass computes the two parity shards (mode 0), or interpolates
+-- the two data shards from any two available evaluations (modes 1..6).
+abbrev pub Column : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Column mode x y u v =
+    (mode ≡ 0 → (x < 256) × (y < 256) × (parity x y ≡ (u, v)))
+    × (0 < mode → (a b : ℕ) → a < 256 → b < 256 → point mode a b ≡ (x, y) → (u ≡ a) × (v ≡ b))
+
+abbrev pub Mapped : ℕ → ℕ → Bytes → Bytes → Bytes → Bytes → Type 0
+Mapped mode k x y u v =
+    (length u ≡ k) × (length v ≡ k)
+    × ((i : ℕ) → i < k → Column mode (at x i) (at y i) (at u i) (at v i))
+
+abbrev pub Shape : Stripe → Type 0
+Shape s = Fits s.0 s.1 × (length s.2 ≡ length s.0) × (length s.3 ≡ length s.0)
+
+abbrev pub Input : Type 0
+Input = Option (RefValue Bytes)
+
+abbrev pub present : Input → ℕ
+present None = 0
+present (Some _) = 1
+
+abbrev pub Enough : Input → Input → Input → Input → Type 0
+Enough a b p q = 2 ≤ present a + present b + present p + present q
+
+abbrev pub agrees : Input → Bytes → Type 0
+agrees x shard = (item : RefValue Bytes) → x ≡ Some item → item.now ≡ shard
+
+-- A complete stripe compatible with at least two surviving shards.
+abbrev pub Completion : Input → Input → Input → Input → Stripe → Type 0
+Completion a b p q s = Enough a b p q × Code s
+    × agrees a s.0 × agrees b s.1 × agrees p s.2 × agrees q s.3

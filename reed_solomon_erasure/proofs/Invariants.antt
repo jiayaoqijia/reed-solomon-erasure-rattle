@@ -1,0 +1,16 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.reed_solomon_erasure.crate.given {𝓁} as request
+from Rattle.reed_solomon_erasure.specs use Mapped
+from RattleGenerated.Prelude use length, ◌-◌, ◌≤◌
+
+abbrev pub transform : request.transform-given
+transform = record {
+  columns = λ now. (now.i ≤ length now.left.now)
+    × Mapped now.mode now.i now.left.now now.right.now now.u now.v;
+  columns-measure = λ now. length now.left - now.i;
+}

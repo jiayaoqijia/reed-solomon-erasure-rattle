@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/jiayaoqijia/reed-solomon-erasure-rattle/security/advisories/new
+    about: Please report security problems in private. Supply only synthetic inputs.
+  - name: Report an issue with the Rust crate
+    url: https://github.com/rust-rse/reed-solomon-erasure/issues
+    about: Use the upstream tracker for issues with the Rust reference.

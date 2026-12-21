@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "reed_solomon_erasure",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

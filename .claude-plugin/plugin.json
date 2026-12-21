@@ -1,0 +1,12 @@
+{
+  "name": "reed-solomon-erasure-rattle",
+  "version": "0.1.0",
+  "description": "Prove storage recovery for any two surviving shards of a 2+2 Reed-Solomon stripe in Rattle.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/reed-solomon-erasure-rattle",
+  "repository": "https://github.com/jiayaoqijia/reed-solomon-erasure-rattle"
+}

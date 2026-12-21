@@ -1,0 +1,37 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A column law determines every byte of a shard.
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], bit_xor, cond, eqb, false, length, refl, true, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use ext_get_or, get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.reed_solomon_erasure.specs.StripeCode use
+    at, Code, Stripe, Bytes, Pair, point, parity, select, Fits, Mapped
+
+pub unique : (a b p q r s : Bytes) → Code (a, b, p, q) → Code (a, b, r, s) → (p ≡ r) × (q ≡ s)
+unique a b p q r s first second =
+    (ext_get_or 0 p r (omega (first.1, second.1)) (λ i bound.
+       let small : i < length a = omega (first.1, bound) in
+       grind only ((first.3 i small).2, (second.3 i small).2)),
+     ext_get_or 0 q s (omega (first.2, second.2)) (λ i bound.
+       let small : i < length a = omega (first.2, bound) in
+       grind only ((first.3 i small).2, (second.3 i small).2)))
+
+pub size : (mode : ℕ) (x y : Bytes) (s : Stripe) → Code s → Pair mode x y s →
+    (length x ≡ length s.0) × (length y ≡ length s.0)
+size mode x y s valid given = grind only (valid.0.1, valid.1, valid.2, given)
+
+pub same : (mode : ℕ) (x y u v : Bytes) (s : Stripe)
+    → 0 < mode → Code s → Pair mode x y s → Mapped mode (length x) x y u v
+    → (u ≡ s.0) × (v ≡ s.1)
+same mode x y u v s pos valid given by_column =
+    let len = size mode x y s valid given in
+    let one : (i : ℕ) → i < length x → (at u i ≡ at s.0 i) × (at v i ≡ at s.1 i) =
+      λ i small.
+        let col = valid.3 i (omega (small, len.0)) in
+        let selected : point mode (at s.0 i) (at s.1 i) ≡ (at x i, at y i) =
+          grind only (col.2, given) in
+        (by_column.2 i small).1 pos (at s.0 i) (at s.1 i) col.0 col.1 selected in
+    (ext_get_or 0 u s.0 (omega (by_column.0, len.0)) (λ i less. (one i (omega (by_column.0, less))).0),
+     ext_get_or 0 v s.1 (omega (by_column.1, len.0, valid.0.1)) (λ i less. (one i (omega (by_column.1, less))).1))

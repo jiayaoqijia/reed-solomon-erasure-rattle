@@ -1,0 +1,222 @@
+// Copyright 2026 The reed-solomon-erasure-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Systematic Reed-Solomon storage code with two data and two parity shards.
+#![targets("x86_64-linux")]
+#![total]
+
+// Inverses of multiplication by 2 and 3. The proof checks all entries
+// against the polynomial reduction in the specification.
+const DIV2: [u8; 256] = [
+    0, 142, 1, 143, 2, 140, 3, 141, 4, 138, 5, 139, 6, 136, 7, 137,
+    8, 134, 9, 135, 10, 132, 11, 133, 12, 130, 13, 131, 14, 128, 15, 129,
+    16, 158, 17, 159, 18, 156, 19, 157, 20, 154, 21, 155, 22, 152, 23, 153,
+    24, 150, 25, 151, 26, 148, 27, 149, 28, 146, 29, 147, 30, 144, 31, 145,
+    32, 174, 33, 175, 34, 172, 35, 173, 36, 170, 37, 171, 38, 168, 39, 169,
+    40, 166, 41, 167, 42, 164, 43, 165, 44, 162, 45, 163, 46, 160, 47, 161,
+    48, 190, 49, 191, 50, 188, 51, 189, 52, 186, 53, 187, 54, 184, 55, 185,
+    56, 182, 57, 183, 58, 180, 59, 181, 60, 178, 61, 179, 62, 176, 63, 177,
+    64, 206, 65, 207, 66, 204, 67, 205, 68, 202, 69, 203, 70, 200, 71, 201,
+    72, 198, 73, 199, 74, 196, 75, 197, 76, 194, 77, 195, 78, 192, 79, 193,
+    80, 222, 81, 223, 82, 220, 83, 221, 84, 218, 85, 219, 86, 216, 87, 217,
+    88, 214, 89, 215, 90, 212, 91, 213, 92, 210, 93, 211, 94, 208, 95, 209,
+    96, 238, 97, 239, 98, 236, 99, 237, 100, 234, 101, 235, 102, 232, 103, 233,
+    104, 230, 105, 231, 106, 228, 107, 229, 108, 226, 109, 227, 110, 224, 111, 225,
+    112, 254, 113, 255, 114, 252, 115, 253, 116, 250, 117, 251, 118, 248, 119, 249,
+    120, 246, 121, 247, 122, 244, 123, 245, 124, 242, 125, 243, 126, 240, 127, 241,
+];
+const DIV3: [u8; 256] = [
+    0, 244, 245, 1, 247, 3, 2, 246, 243, 7, 6, 242, 4, 240, 241, 5,
+    251, 15, 14, 250, 12, 248, 249, 13, 8, 252, 253, 9, 255, 11, 10, 254,
+    235, 31, 30, 234, 28, 232, 233, 29, 24, 236, 237, 25, 239, 27, 26, 238,
+    16, 228, 229, 17, 231, 19, 18, 230, 227, 23, 22, 226, 20, 224, 225, 21,
+    203, 63, 62, 202, 60, 200, 201, 61, 56, 204, 205, 57, 207, 59, 58, 206,
+    48, 196, 197, 49, 199, 51, 50, 198, 195, 55, 54, 194, 52, 192, 193, 53,
+    32, 212, 213, 33, 215, 35, 34, 214, 211, 39, 38, 210, 36, 208, 209, 37,
+    219, 47, 46, 218, 44, 216, 217, 45, 40, 220, 221, 41, 223, 43, 42, 222,
+    139, 127, 126, 138, 124, 136, 137, 125, 120, 140, 141, 121, 143, 123, 122, 142,
+    112, 132, 133, 113, 135, 115, 114, 134, 131, 119, 118, 130, 116, 128, 129, 117,
+    96, 148, 149, 97, 151, 99, 98, 150, 147, 103, 102, 146, 100, 144, 145, 101,
+    155, 111, 110, 154, 108, 152, 153, 109, 104, 156, 157, 105, 159, 107, 106, 158,
+    64, 180, 181, 65, 183, 67, 66, 182, 179, 71, 70, 178, 68, 176, 177, 69,
+    187, 79, 78, 186, 76, 184, 185, 77, 72, 188, 189, 73, 191, 75, 74, 190,
+    171, 95, 94, 170, 92, 168, 169, 93, 88, 172, 173, 89, 175, 91, 90, 174,
+    80, 164, 165, 81, 167, 83, 82, 166, 163, 87, 86, 162, 84, 160, 161, 85,
+];
+
+#[inline]
+fn div2(y: u8) -> u8
+    ensures { (x : ℕ) → x < 256 → specs.twice x ≡ y → result ≡ x }
+{
+    DIV2[y as usize]
+}
+
+#[inline]
+fn div3(y: u8) -> u8
+    ensures { (x : ℕ) → x < 256 → specs.three x ≡ y → result ≡ x }
+{
+    DIV3[y as usize]
+}
+
+#[inline]
+fn twice(x: u8) -> u8
+    ensures { result ≡ specs.twice x }
+{
+    let reduced = x << 1;
+    if x < 128 { reduced } else { reduced ^ 29 }
+}
+
+#[inline]
+fn parity(a: u8, b: u8) -> (u8, u8)
+    ensures { result ≡ specs.parity a b }
+{
+    let t = twice(a ^ b);
+    (a ^ t, b ^ t)
+}
+
+#[inline]
+fn restore(mode: u8, left: u8, right: u8) -> (u8, u8)
+    ensures {
+        (a b : ℕ) → a < 256 → b < 256 →
+        specs.point mode a b ≡ (left, right) → result ≡ (a, b)
+    }
+{
+    if mode == 1 {
+        return (left, right);
+    }
+    let sum = left ^ right;
+    if mode == 2 {
+        return (left, left ^ div2(sum));
+    }
+    if mode == 3 {
+        return (left, left ^ div3(sum));
+    }
+    if mode == 4 {
+        return (left ^ div3(sum), left);
+    }
+    if mode == 5 {
+        return (left ^ div2(sum), left);
+    }
+    let t = twice(sum);
+    (left ^ t, right ^ t)
+}
+
+pub type Pair = (Vec<u8>, Vec<u8>);
+
+#[inline(always)]
+fn transform(mode: u8, left: &[u8], right: &[u8]) -> Option<Pair>
+    ensures maps {
+        (out : _) → result ≡ Some out →
+        specs.Fits left.now right.now × specs.Mapped mode (length left.now) left.now right.now out.0 out.1
+    }
+    ensures invalid { result ≡ None → (length left.now ≡ 0) ⊎ (length left.now ≢ length right.now) }
+{
+    if left.is_empty() || left.len() != right.len() {
+        return None;
+    }
+    let mut u = Vec::with_capacity(left.len());
+    let mut v = Vec::with_capacity(left.len());
+    let mut i = 0;
+    'columns: while i < left.len() {
+        let x = left[i];
+        let y = right[i];
+        let (first, second) = if mode == 0 { parity(x, y) } else { restore(mode, x, y) };
+        u.push(first);
+        v.push(second);
+        i += 1;
+    }
+    Some((u, v))
+}
+
+/// A stripe in storage order. The first two shards contain data.
+pub type Stripe = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+
+/// Systematic coding with two data shards and two parity shards.
+#[derive(Clone, Copy, Debug)]
+pub struct ReedSolomon;
+
+impl ReedSolomon {
+    pub fn new(data_shards: usize, parity_shards: usize) -> Option<Self>
+        ensures { (result ≡ None) ↔ ((data_shards ≢ 2) ⊎ (parity_shards ≢ 2)) }
+    {
+        if data_shards != 2 || parity_shards != 2 {
+            return None;
+        }
+        Some(Self)
+    }
+
+    /// Return the parity shards for two equal, nonempty data shards.
+    pub fn encode(&self, a: &[u8], b: &[u8]) -> Option<Pair>
+        ensures code { (it : _) → result ≡ Some it → specs.Code (a.now, b.now, it.0, it.1) }
+        ensures invalid { result ≡ None → (length a.now ≡ 0) ⊎ (length a.now ≢ length b.now) }
+    {
+        transform(0, a, b)
+    }
+
+    /// Does this entire stripe satisfy both parity equations?
+    pub fn verify(&self, a: &[u8], b: &[u8], p: &[u8], q: &[u8]) -> Option<bool>
+        ensures shape { (result ≢ None) ↔ specs.Shape (a.now, b.now, p.now, q.now) }
+        ensures valid { (result ≡ Some true) ↔ specs.Code (a.now, b.now, p.now, q.now) }
+    {
+        let (first, second) = self.encode(a, b)?;
+        if p.len() != a.len() || q.len() != a.len() {
+            return None;
+        }
+        Some(first.as_slice() == p && second.as_slice() == q)
+    }
+
+    #[inline(always)]
+    fn rebuild(&self, mode: u8, left: &[u8], right: &[u8]) -> Option<Stripe>
+        requires { 0 < mode }
+        ensures code { (s : _) → result ≡ Some s → specs.Code s }
+        ensures exact {
+            (s : specs.Stripe) → specs.Code s → specs.Pair mode left.now right.now s → result ≡ Some s
+        }
+    {
+        let (a, b) = transform(mode, left, right)?;
+        let (p, q) = self.encode(a.as_slice(), b.as_slice())?;
+        Some((a, b, p, q))
+    }
+}
+
+fn agrees(input: Option<&[u8]>, value: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.agrees input value.now }
+{
+    match input {
+        Some(shard) => shard == value,
+        None => true,
+    }
+}
+
+impl ReedSolomon {
+    fn candidate(&self, a: Option<&[u8]>, b: Option<&[u8]>, p: Option<&[u8]>, q: Option<&[u8]>) -> Option<Stripe>
+        ensures code { (s : _) → result ≡ Some s → specs.Enough a b p q × specs.Code s }
+        ensures exact { (s : _) → specs.Completion a b p q s → result ≡ Some s }
+    {
+        match (a, b, p, q) {
+            (Some(x), Some(y), _, _) => self.rebuild(1, x, y),
+            (Some(x), _, Some(y), _) => self.rebuild(2, x, y),
+            (Some(x), _, _, Some(y)) => self.rebuild(3, x, y),
+            (_, Some(x), Some(y), _) => self.rebuild(4, x, y),
+            (_, Some(x), _, Some(y)) => self.rebuild(5, x, y),
+            (_, _, Some(x), Some(y)) => self.rebuild(6, x, y),
+            _ => None,
+        }
+    }
+
+    /// Rebuild a stripe from any two or more surviving shards. Reject a
+    /// conflicting third or fourth shard instead of overwriting it.
+    pub fn reconstruct(&self, a: Option<&[u8]>, b: Option<&[u8]>, p: Option<&[u8]>, q: Option<&[u8]>) -> Option<Stripe>
+        ensures valid { (s : _) → result ≡ Some s → specs.Completion a b p q s }
+        ensures exact { (s : _) → specs.Completion a b p q s → result ≡ Some s }
+    {
+        let s = self.candidate(a, b, p, q)?;
+        if !agrees(a, s.0.as_slice()) || !agrees(b, s.1.as_slice()) {
+            return None;
+        }
+        if !agrees(p, s.2.as_slice()) || !agrees(q, s.3.as_slice()) {
+            return None;
+        }
+        Some(s)
+    }
+}

@@ -1,0 +1,26 @@
+// Copyright 2026 The reed-solomon-erasure-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+#![targets("x86_64-linux")]
+
+use reed_solomon_erasure::{ReedSolomon, Stripe};
+ghost { from Rattle.reed_solomon_erasure.specs use Code, Fits };
+
+/// Remove both data shards and recover them using just the parity shards.
+#[total]
+pub fn recover(rs: &ReedSolomon, a: &[u8], b: &[u8]) -> Option<Stripe>
+    requires { Fits a.now b.now }
+    ensures {
+        (s : _) × (result ≡ Some s) × (s.0 ≡ a.now) × (s.1 ≡ b.now) × Code s
+    }
+{
+    let (p, q) = rs.encode(a, b)?;
+    rs.reconstruct(None, None, Some(p.as_slice()), Some(q.as_slice()))
+}
+
+#[unconfined]
+fn main() {
+    let rs = ReedSolomon::new(2, 2).unwrap();
+    let recovered = recover(&rs, &[1, 2, 3], &[4, 5, 6]).unwrap();
+    println!("Recovered {:?} and {:?}", recovered.0, recovered.1);
+}

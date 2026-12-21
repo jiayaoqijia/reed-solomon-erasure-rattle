@@ -1,0 +1,18 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from RattleGenerated.Prelude use refl
+from Rattle.example.crate.needs use recover-returns-goal
+from Rattle.reed_solomon_erasure.specs use Stripe
+
+pub recover-returns {𝓁} : recover-returns-goal {𝓁}
+recover-returns known =
+    let p = known.in_ok-p.field-0 in
+    let stripe : Stripe = (known.args.a.now, known.args.b.now, p.0, p.1) in
+    let correct = known.encode-p.ensures.code p known.in_ok-p.is in
+    let restored = known.reconstruct.ensures.exact stripe (grind, correct, grind, grind, grind, grind) in
+    (stripe, restored, refl, refl, correct)
