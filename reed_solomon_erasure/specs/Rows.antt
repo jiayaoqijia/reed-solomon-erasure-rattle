@@ -1,0 +1,106 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    [], bit_xor, cond, eqb, length, inl, inr, refl, ℕ, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌⊎◌, ◌-◌, ◌++◌, ◌∷◌
+from Rattle.reed_solomon_erasure.specs.StripeCode use Bytes, at
+from native.List use lengths, get_or-append, get_or-append_right
+from Rattle.reed_solomon_erasure.specs.Field use mul, inv, mul_inv, mul_pos, mul_small, mul_zero, mul_comm
+from native.Bits use bit_xor-eq-zero_iff, bit_xor_self
+from native.Bool use eqb-eq-true_iff, eqb-eq-false_iff
+from std.Path use sym, ◌∙◌
+
+-- For the basis polynomial at index i, multiply the factors x − nodes[j]
+-- for j < n, skipping i. Subtraction in this field is XOR.
+abbrev pub product : Bytes → ℕ → ℕ → ℕ → ℕ
+product nodes i x zero = 1
+product nodes i x (suc n) =
+    let before = product nodes i x n in
+    cond (eqb n i) before (mul before (bit_xor x (at nodes n)))
+
+abbrev pub coefficient : Bytes → ℕ → ℕ → ℕ
+coefficient nodes x i =
+    mul (product nodes i x (length nodes)) (inv (product nodes i (at nodes i) (length nodes)))
+
+abbrev pub prefix : Bytes → ℕ → ℕ → Bytes
+prefix nodes x zero = []
+prefix nodes x (suc n) = prefix nodes x n ++ [ coefficient nodes x n ]
+
+abbrev pub weights : Bytes → ℕ → Bytes
+weights nodes x = prefix nodes x (length nodes)
+
+pub size : (nodes : Bytes) (x n : ℕ) → length (prefix nodes x n) ≡ n
+size nodes x zero = refl
+size nodes x (suc n) = grind (lengths, size nodes x n)
+
+pub entry : (nodes : Bytes) (x n i : ℕ) → i < n → at (prefix nodes x n) i ≡ coefficient nodes x i
+entry nodes x zero i small = absurd omega
+entry nodes x (suc n) i small =
+  let xs = prefix nodes x n in
+  let v = coefficient nodes x n in
+  let len = size nodes x n in
+  let cases : (i ≡ n) ⊎ (i < n) = omega in
+  elim cases [
+    inl end ↦
+      let offset : n - length xs ≡ 0 = omega len in
+      rw (end, get_or-append_right xs [ v ] 0 n (omega len), offset) refl
+  | inr prev ↦ rw (get_or-append xs [ v ] 0 i (omega (len, prev))) (entry nodes x n i prev)
+  ]
+
+-- At a surviving node the basis row is a unit vector.
+abbrev pub Distinct : Bytes → Type 0
+Distinct nodes = (i j : ℕ) → i < length nodes → j < length nodes → i ≢ j → at nodes i ≢ at nodes j
+
+separate : (nodes : Bytes) (i j : ℕ) → Distinct nodes → i < length nodes → j < length nodes →
+    j ≢ i → 0 < bit_xor (at nodes i) (at nodes j)
+separate nodes i j distinct hi hj apart =
+    let nz : bit_xor (at nodes i) (at nodes j) ≢ 0 =
+        λ h. distinct i j hi hj (λ e. apart (sym e)) ((bit_xor-eq-zero_iff (at nodes i) (at nodes j)).0 h) in
+    omega nz
+
+denominator : (nodes : Bytes) (i n : ℕ) → Distinct nodes → i < length nodes → n ≤ length nodes →
+    (0 < product nodes i (at nodes i) n) × (product nodes i (at nodes i) n < 256)
+denominator nodes i zero distinct hi hn = (omega, omega)
+denominator nodes i (suc n) distinct hi hn =
+    let prior = denominator nodes i n distinct hi (omega hn) in
+    let split : (n ≡ i) ⊎ (n ≢ i) = omega in
+    let p = product nodes i (at nodes i) n in
+    let d = bit_xor (at nodes i) (at nodes n) in
+    elim split [
+      inl same ↦ rw ((eqb-eq-true_iff n i).1 same) prior
+    | inr other ↦ rw ((eqb-eq-false_iff n i).1 other)
+         (mul_pos p d prior.0 (separate nodes i n distinct hi hn other), mul_small p d)
+    ]
+
+zero_left : (a : ℕ) → mul 0 a ≡ 0
+zero_left a = mul_comm 0 a ∙ mul_zero a
+
+-- If j is included in the product, its factor is zero at nodes[j].
+vanishes : (nodes : Bytes) (i j n : ℕ) → j ≢ i → j < n → product nodes i (at nodes j) n ≡ 0
+vanishes nodes i j zero different small = absurd omega
+vanishes nodes i j (suc n) different small =
+    let split : (n ≡ j) ⊎ (j < n) = omega in
+    elim split [
+      inl end ↦
+        let apart : n ≢ i = λ h. different (sym end ∙ h) in
+        rw ((eqb-eq-false_iff n i).1 apart, end, bit_xor_self (at nodes j))
+            (mul_zero (product nodes i (at nodes j) j))
+    | inr earlier ↦
+        let ih = vanishes nodes i j n different earlier in
+        rw ih (grind_qf (zero_left (bit_xor (at nodes j) (at nodes n))))
+    ]
+
+pub at_node : (nodes : Bytes) (i j : ℕ) → Distinct nodes → i < length nodes → j < length nodes →
+    coefficient nodes (at nodes j) i ≡ cond (eqb j i) 1 0
+at_node nodes i j distinct hi hj =
+    let split : (j ≡ i) ⊎ (j ≢ i) = omega in
+    let d = product nodes i (at nodes i) (length nodes) in
+    elim split [
+      inl same ↦
+        let h = denominator nodes i (length nodes) distinct hi (omega) in
+        rw ((eqb-eq-true_iff j i).1 same, same) (mul_inv d h.0 h.1)
+    | inr other ↦
+        rw ((eqb-eq-false_iff j i).1 other, vanishes nodes i j (length nodes) other hj)
+            (zero_left (inv d))
+    ]

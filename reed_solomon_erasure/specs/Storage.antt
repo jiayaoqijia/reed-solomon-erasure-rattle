@@ -1,0 +1,37 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, None, [], ℕ, bit_xor, length, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌++◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.reed_solomon_erasure.specs.StripeCode use Bytes, at, Input, agrees
+from Rattle.reed_solomon_erasure.specs.Field use mul
+from native.List use get_elem?, get_or
+
+abbrev pub Geometry : ℕ → ℕ → Type 0
+Geometry k m = (0 < k) × (0 < m) × (k + m ≤ 256)
+
+abbrev pub Sources : Type 0
+Sources = List (RefValue Bytes)
+
+abbrev pub row : Sources → ℕ → Bytes
+row inputs i = elim (get_elem? inputs i) [ None ↦ [] | Some bytes ↦ bytes.now ]
+
+abbrev pub dot : Bytes → Sources → ℕ → ℕ → ℕ
+dot factors inputs j zero = 0
+dot factors inputs j (suc i) =
+  bit_xor (dot factors inputs j i) (mul (at factors i) (at (row inputs i) j))
+
+abbrev pub line : Bytes → Sources → ℕ → Bytes
+line factors inputs zero = []
+line factors inputs (suc j) = line factors inputs j ++ [ dot factors inputs j (length factors) ]
+
+-- An accessible rectangle, including the empty prefix of a shard.
+abbrev pub Room : ℕ → Sources → ℕ → Type 0
+Room k inputs width =
+    (length inputs ≡ k) × ((i : ℕ) → i < k → width ≤ length (row inputs i))
+
+-- Every present input remains byte-for-byte unchanged.
+abbrev pub Kept : List Input → List Bytes → Type 0
+Kept inputs out = (i : ℕ) → i < length out →
+    agrees (get_or inputs i None) (get_or out i [])

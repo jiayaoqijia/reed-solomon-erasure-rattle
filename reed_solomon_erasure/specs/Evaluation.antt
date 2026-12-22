@@ -1,0 +1,167 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    ℕ, bit_xor, refl, inl, inr, cond, ltb, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, length, ◌++◌, ◌∷◌, [], ◌-◌
+from Rattle.reed_solomon_erasure.specs.StripeCode use at, Bytes
+from Rattle.reed_solomon_erasure.specs.Field use mul, inv, inv_small, mul_small
+from Rattle.reed_solomon_erasure.specs.Storage use Sources, row, dot, line
+from Rattle.reed_solomon_erasure.specs.Rows use weights, size, entry, coefficient, product, Distinct
+from Rattle.reed_solomon_erasure.specs.Identity use Small, copy_selected, unit_dot
+from Rattle.reed_solomon_erasure.specs.Polynomial use
+    Fn, Points, Below, zeros, constant, add, linear, scale, unique
+from native.List use lengths, get_or-append_right, get_or-append, ext_get_or
+from native.Bits use bit_xor-lt-two-pow
+from native.Bool use eqb-eq-true_iff, eqb-eq-false_iff
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+
+-- The first n factors have degree at most n when the skipped index i
+-- has not yet occurred.
+before_skip : (nodes : Bytes) (i n : ℕ) → Small nodes → n ≤ i → n ≤ length nodes →
+    Below (suc n) (λ x. product nodes i x n)
+before_skip nodes i zero small next hn = constant 0 1 (omega)
+before_skip nodes i (suc n) small next hn =
+    let ih = before_skip nodes i n small (omega) (omega) in
+    rw ((eqb-eq-false_iff n i).1 (omega))
+       (linear (suc n) (λ x. product nodes i x n) (at nodes n) ih (small n hn))
+
+-- After the omission, the first n positions have contributed n−1
+-- linear factors. Their product has degree strictly below n.
+after_skip : (nodes : Bytes) (i n : ℕ) → Small nodes → i < n → n ≤ length nodes →
+    Below n (λ x. product nodes i x n)
+after_skip nodes i zero small used hn = absurd omega
+after_skip nodes i (suc n) small used hn =
+    let split : (n ≡ i) ⊎ (i < n) = omega in
+    elim split [
+      inl same ↦ rw ((eqb-eq-true_iff n i).1 same)
+        (before_skip nodes i n small (omega same) (omega))
+    | inr earlier ↦
+        let ih = after_skip nodes i n small earlier (omega) in
+        rw ((eqb-eq-false_iff n i).1 (omega earlier))
+           (linear n (λ x. product nodes i x n) (at nodes n) ih (small n hn))
+    ]
+
+pub basis_bound : (nodes : Bytes) (i : ℕ) → Small nodes → i < length nodes →
+    Below (length nodes) (λ x. coefficient nodes x i)
+basis_bound nodes i small hi =
+    let k = length nodes in
+    let d = product nodes i (at nodes i) k in
+    scale k (λ x. product nodes i x k) (inv d)
+      (after_skip nodes i k small hi (omega)) (inv_small d)
+
+-- A linear combination of the basis polynomials has the same bound.
+sum_bound : (nodes : Bytes) (inputs : Sources) (j n : ℕ) → Small nodes → n ≤ length nodes →
+    ((i : ℕ) → i < n → at (row inputs i) j < 256) →
+    Below (length nodes) (λ x. dot (weights nodes x) inputs j n)
+sum_bound nodes inputs j zero small hn values = zeros (length nodes)
+sum_bound nodes inputs j (suc n) small hn values =
+    let k = length nodes in
+    let v = at (row inputs n) j in
+    let previous : Fn = λ x. dot (weights nodes x) inputs j n in
+    let term : Fn = λ x. mul (coefficient nodes x n) v in
+    let ih = sum_bound nodes inputs j n small (omega) (λ i hi. values i (omega)) in
+    let bounded = scale k (λ x. coefficient nodes x n) v
+          (basis_bound nodes n small hn) (values n (omega)) in
+    let same : (λ x. bit_xor (previous x) (term x)) ≡ (λ x. dot (weights nodes x) inputs j (suc n)) =
+        fun_ext λ x. rw (entry nodes x k n hn) refl in
+    subst (Below k) same (add k previous term ih bounded)
+
+-- Re-evaluating a stripe at a new set of nodes gives another basis
+-- for exactly the same polynomial in every column.
+abbrev pub value : Bytes → Sources → ℕ → Fn
+value nodes inputs j x = dot (weights nodes x) inputs j (length nodes)
+
+pub recover_column : (nodes chosen : Bytes) (inputs survivors : Sources) (j : ℕ)
+    → length nodes ≡ length chosen
+    → Small nodes → Points (length chosen) (at chosen)
+    → ((i : ℕ) → i < length nodes → at (row inputs i) j < 256)
+    → ((i : ℕ) → i < length chosen → at (row survivors i) j < 256)
+    → ((i : ℕ) → i < length chosen → at (row survivors i) j ≡ value nodes inputs j (at chosen i))
+    → (x : ℕ) → x < 256 → value chosen survivors j x ≡ value nodes inputs j x
+recover_column nodes chosen inputs survivors j count small points initial stored given =
+    let k = length chosen in
+    let l = sum_bound chosen survivors j k points.0 (omega) stored in
+    let r = sum_bound nodes inputs j (length nodes) small (omega) initial in
+    unique k (at chosen) (value chosen survivors j) (value nodes inputs j) points
+      l (subst (λ n. Below n (value nodes inputs j)) count r)
+      (λ i hi.
+        let saved = unit_dot chosen survivors i j k points.1 hi (omega) (stored i hi) in
+        let hit : cond (ltb i k) (at (row survivors i) j) 0 ≡ at (row survivors i) j = grind only hi in
+        saved ∙ hit ∙ given i hi)
+
+pub width_of_line : (factors : Bytes) (inputs : Sources) (width : ℕ) →
+    length (line factors inputs width) ≡ width
+width_of_line factors inputs zero = refl
+width_of_line factors inputs (suc width) = grind (lengths, width_of_line factors inputs width)
+
+column : (factors : Bytes) (inputs : Sources) (width j : ℕ) → j < width →
+    at (line factors inputs width) j ≡ dot factors inputs j (length factors)
+column factors inputs zero j small = absurd omega
+column factors inputs (suc width) j small =
+    let xs = line factors inputs width in
+    let v = dot factors inputs width (length factors) in
+    let len = width_of_line factors inputs width in
+    let cases : (j ≡ width) ⊎ (j < width) = omega in
+    elim cases [
+      inl end ↦
+        let offset : width - length xs ≡ 0 = omega len in
+        rw (end, get_or-append_right xs [ v ] 0 width (omega len), offset) refl
+    | inr prev ↦ rw (get_or-append xs [ v ] 0 j (omega (len, prev))) (column factors inputs width j prev)
+    ]
+
+pub byte_at : (nodes : Bytes) (inputs : Sources) (width j x : ℕ) → j < width →
+    at (line (weights nodes x) inputs width) j ≡ value nodes inputs j x
+byte_at nodes inputs width j x small =
+    column (weights nodes x) inputs width j small
+    ∙ ap (dot (weights nodes x) inputs j) (size nodes x (length nodes))
+
+dot_small : (factors : Bytes) (inputs : Sources) (j n : ℕ) → dot factors inputs j n < 256
+dot_small factors inputs j zero = omega
+dot_small factors inputs j (suc n) =
+    bit_xor-lt-two-pow 8 (dot factors inputs j n) (mul (at factors n) (at (row inputs n) j))
+      (dot_small factors inputs j n) (mul_small (at factors n) (at (row inputs n) j))
+
+abbrev pub Sampled : Bytes → Sources → ℕ → Bytes → Sources → Type 0
+Sampled nodes inputs width chosen survivors =
+    (i : ℕ) → i < length chosen →
+        row survivors i ≡ line (weights nodes (at chosen i)) inputs width
+
+pub recover_line : (nodes chosen : Bytes) (inputs survivors : Sources) (width : ℕ)
+    → length nodes ≡ length chosen
+    → Small nodes → Points (length chosen) (at chosen)
+    → ((i : ℕ) → i < length nodes → (length (row inputs i) ≡ width) × Small (row inputs i))
+    → Sampled nodes inputs width chosen survivors
+    → (x : ℕ) → x < 256 →
+      line (weights chosen x) survivors width ≡ line (weights nodes x) inputs width
+recover_line nodes chosen inputs survivors width count small points initial samples x hx =
+    let left = weights chosen x in
+    let right = weights nodes x in
+    let size_l = width_of_line left survivors width in
+    let size_r = width_of_line right inputs width in
+    ext_get_or 0 (line left survivors width) (line right inputs width)
+        (size_l ∙ sym size_r) (λ j in_range.
+      let hj : j < width = omega (size_l, in_range) in
+      let same : (i : ℕ) → i < length chosen → at (row survivors i) j ≡ value nodes inputs j (at chosen i) =
+        λ i hi. ap (λ xs. at xs j) (samples i hi) ∙ byte_at nodes inputs width j (at chosen i) hj in
+      let stored : (i : ℕ) → i < length chosen → at (row survivors i) j < 256 =
+        λ i hi. rw (same i hi) (dot_small (weights nodes (at chosen i)) inputs j (length nodes)) in
+      let values : (i : ℕ) → i < length nodes → at (row inputs i) j < 256 =
+        λ i hi. (initial i hi).1 j (omega ((initial i hi).0, hj)) in
+      byte_at chosen survivors width j x hj
+      ∙ recover_column nodes chosen inputs survivors j count small points values stored same x hx
+      ∙ sym (byte_at nodes inputs width j x hj))
+
+-- Any k distinct, intact samples of a k-row encoding suffice to
+-- recover every original row, including when all data rows are lost.
+pub recover_data : (nodes chosen : Bytes) (inputs survivors : Sources) (width : ℕ)
+    → length nodes ≡ length chosen
+    → Points (length nodes) (at nodes) → Points (length chosen) (at chosen)
+    → ((i : ℕ) → i < length nodes → (length (row inputs i) ≡ width) × Small (row inputs i))
+    → Sampled nodes inputs width chosen survivors
+    → (s : ℕ) → s < length nodes →
+      line (weights chosen (at nodes s)) survivors width ≡ row inputs s
+recover_data nodes chosen inputs survivors width count original points initial samples s hs =
+    recover_line nodes chosen inputs survivors width count original.0 points initial samples
+      (at nodes s) (original.0 s hs)
+    ∙ rw (sym (initial s hs).0) (copy_selected nodes inputs s original.1 hs (initial s hs).1)

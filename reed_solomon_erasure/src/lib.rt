@@ -220,3 +220,188 @@ impl ReedSolomon {
         Some(s)
     }
 }
+
+mod field;
+mod rows;
+
+use std::marker::Model;
+
+/// A systematic byte code with k data and m parity positions, k+m <= 256.
+#[derive(Clone, Copy, Debug)]
+pub struct ShardCodec {
+    k: usize,
+    m: usize,
+    ghost valid: { specs.Geometry k m },
+}
+
+impl Model for ShardCodec {
+    ghost Value = { ℕ × ℕ };
+    ghost ShardCodec = { λ k m. (k, m) };
+}
+
+impl ShardCodec {
+    pub fn new(k: usize, m: usize) -> Option<Self>
+        ensures accepted { specs.Geometry k m → result ≡ Some (k, m) }
+        ensures sound { (cfg : _) → result ≡ Some cfg → specs.Geometry k m × (cfg ≡ (k, m)) }
+    {
+        if k == 0 || k >= 256 || m == 0 || m > 256 - k {
+            return None;
+        }
+        Some(Self { k, m })
+    }
+
+    pub fn data_shards(&self) -> usize
+        ensures { result ≡ self.now.0 }
+    {
+        self.k
+    }
+
+    pub fn parity_shards(&self) -> usize
+        ensures { result ≡ self.now.1 }
+    {
+        self.m
+    }
+}
+
+// Apply the same interpolation coefficients to each byte column.
+fn column(factors: &[u8], inputs: &[&[u8]], j: usize) -> Option<u8>
+    ensures exact {
+        specs.Room (length factors.now) inputs.now (j + 1) →
+        result ≡ Some (specs.dot factors.now inputs.now j (length factors.now))
+    }
+    ensures value { (b : _) → result ≡ Some b → b ≡ specs.dot factors.now inputs.now j (length factors.now) }
+{
+    if inputs.len() != factors.len() {
+        return None;
+    }
+    let mut sum = 0u8;
+    let mut i = 0;
+    while i < factors.len() {
+        let source = inputs[i];
+        if j >= source.len() {
+            return None;
+        }
+        sum ^= field::mul(factors[i], source[j]);
+        i += 1;
+    }
+    Some(sum)
+}
+
+fn interpolate(factors: &[u8], inputs: &[&[u8]], width: usize) -> Option<Vec<u8>>
+    ensures exact {
+        specs.Room (length factors.now) inputs.now width →
+        result ≡ Some (specs.line factors.now inputs.now width)
+    }
+    ensures value { (out : _) → result ≡ Some out → out ≡ specs.line factors.now inputs.now width }
+    ensures size { (out : _) → result ≡ Some out → length out ≡ width }
+{
+    let mut out = Vec::with_capacity(width);
+    let mut j = 0;
+    while j < width {
+        out.push(column(factors, inputs, j)?);
+        j += 1;
+    }
+    Some(out)
+}
+
+/// Every row is owned and in storage order. The first k rows are data.
+pub type Shards = Vec<Vec<u8>>;
+
+impl ShardCodec {
+    /// Encode k nonempty equally long shards into a complete stripe.
+    pub fn encode(&self, inputs: &[&[u8]]) -> Option<Shards>
+        ensures count {
+            (out : _) → result ≡ Some out →
+            (length inputs.now ≡ self.now.0) × (length out ≡ self.now.0 + self.now.1)
+        }
+    {
+        if inputs.len() != self.k {
+            return None;
+        }
+        let mut stripe = Vec::with_capacity(self.k + self.m);
+        for &source in inputs {
+            stripe.push(Some(source));
+        }
+        for _ in 0..self.m {
+            stripe.push(None);
+        }
+        self.reconstruct(&stripe)
+    }
+
+    /// Return None on invalid shape, false on inconsistent parity.
+    pub fn verify(&self, inputs: &[&[u8]]) -> Option<bool>
+        ensures count { (v : _) → result ≡ Some v → length inputs.now ≡ self.now.0 + self.now.1 }
+    {
+        if inputs.len() != self.k + self.m || inputs.is_empty() {
+            return None;
+        }
+        let width = inputs[0].len();
+        if width == 0 {
+            return None;
+        }
+        let mut stripe = Vec::with_capacity(inputs.len());
+        for &source in inputs {
+            if source.len() != width {
+                return None;
+            }
+            stripe.push(Some(source));
+        }
+        Some(self.reconstruct(&stripe).is_some())
+    }
+
+    /// Rebuild from the first k surviving rows and check every surplus row.
+    /// This cannot identify silent corruption among the k selected rows.
+    pub fn reconstruct(&self, inputs: &[Option<&[u8]>]) -> Option<Shards>
+        ensures retained { (out : _) → result ≡ Some out → specs.Kept inputs.now out }
+        ensures count {
+            (out : _) → result ≡ Some out →
+            (length inputs.now ≡ self.now.0 + self.now.1) × (length out ≡ length inputs.now)
+        }
+    {
+        if inputs.len() != self.k + self.m {
+            return None;
+        }
+        let mut nodes = Vec::with_capacity(self.k);
+        let mut basis = Vec::with_capacity(self.k);
+        let mut width = 0;
+        let mut i = 0;
+        'select: while i < inputs.len() {
+            if let Some(source) = inputs[i] {
+                if source.is_empty() || (width != 0 && source.len() != width) {
+                    return None;
+                }
+                width = source.len();
+                if nodes.len() < self.k {
+                    nodes.push(i as u8);
+                    basis.push(source);
+                }
+            }
+            i += 1;
+        }
+        if nodes.len() != self.k {
+            return None;
+        }
+        let mut out = Vec::with_capacity(inputs.len());
+        let mut j = 0;
+        let mut used = 0;
+        'recover: while j < inputs.len() {
+            let input = inputs[j];
+            if let Some(source) = input {
+                if used < self.k {
+                    out.push(source.to_vec());
+                    used += 1;
+                    j += 1;
+                    continue;
+                }
+            }
+            let factors = rows::weights(&nodes, j as u8);
+            let next = interpolate(&factors, &basis, width)?;
+            if !agrees(input, next.as_slice()) {
+                return None;
+            }
+            out.push(next);
+            j += 1;
+        }
+        Some(out)
+    }
+}

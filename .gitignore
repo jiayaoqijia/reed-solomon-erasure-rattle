@@ -8,3 +8,4 @@
 /bench/rust/target/
 /tests/**/Cargo.lock
 /bench/rust/Cargo.lock
+/tests/shard_oracle/target/
