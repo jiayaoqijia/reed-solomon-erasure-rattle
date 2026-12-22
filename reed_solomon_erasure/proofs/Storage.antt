@@ -5,6 +5,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Storage {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.reed_solomon_erasure.specs.Select
+use Rattle.reed_solomon_erasure.specs.Complete
+from Rattle.reed_solomon_erasure.specs.Recovery use encode_at
 use Rattle.reed_solomon_erasure.crate.needs {𝓁} as goals
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, Some, None, [], ℕ, bit_xor, length, refl, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌++◌, ◌∷◌
@@ -41,14 +43,28 @@ pub impl-ShardCodec-2-reconstruct-recover-preserved : goals.impl-ShardCodec-2-re
 impl-ShardCodec-2-reconstruct-recover-preserved k =
     let found = get_elem?-eq-get_or k.args.inputs.now None {n = k.recover.j} grind in
     (grind, grind (lengths), rw k.push-then-used-k.ensures.value
-        (extend k.args.inputs.now k.recover.out k.to_vec.result k.recover.invariant.2 (grind (with_elements, found))))
+        (extend k.args.inputs.now k.recover.out k.to_vec.result k.recover.invariant.2 (grind (with_elements, found))),
+     λ original values width ok.
+       let same = ok.5 k.recover.j grind k.in-Some-input.field-0 (grind (found)) in
+       rw (k.j.is, Complete.next original values width k.recover.j, k.push-then-used-k.ensures.value,
+           k.recover.invariant.3 original values width ok) (grind (with_elements, same)))
 
 pub impl-ShardCodec-2-reconstruct-recover-preserved-2 : goals.impl-ShardCodec-2-reconstruct-recover-preserved-2-goal
 impl-ShardCodec-2-reconstruct-recover-preserved-2 k =
     let found = get_elem?-eq-get_or k.args.inputs.now None {n = k.recover.j} grind in
     let same = k.agrees.ensures.value.0 k.if-not-agrees.is in
     (grind, grind (lengths), rw k.push-2.ensures.value
-        (extend k.args.inputs.now k.recover.out k.in_ok-next.field-0 k.recover.invariant.2 (grind (same, found))))
+        (extend k.args.inputs.now k.recover.out k.in_ok-next.field-0 k.recover.invariant.2 (grind (same, found))),
+     λ original values width ok.
+       let sel = k.select in
+       let prep = Complete.ready k.fields_of-self.k k.fields_of-self.m k.args.inputs.now
+            sel.nodes sel.basis sel.width original values width
+            (rw (← (let eq : sel.i ≡ length k.args.inputs.now = grind in eq)) sel.invariant.1)
+            grind grind grind ok in
+       let eq = k.from_samples-next.ensures.restored original values
+           (grind only (k.deref.ensures.value, k.deref-2.ensures.value, prep.0, prep.1)) in
+       rw (k.j.is, Complete.next original values width k.recover.j, k.push-2.ensures.value,
+           k.recover.invariant.3 original values width ok) (grind only (eq, k.in_ok-next.is, prep.0)))
 
 pub impl-ShardCodec-2-reconstruct-select-init : goals.impl-ShardCodec-2-reconstruct-select-init-goal
 impl-ShardCodec-2-reconstruct-select-init k =
@@ -85,3 +101,46 @@ impl-ShardCodec-2-reconstruct-select-preserved k =
                   (omega (extra.if-len-k-in-Some.is, hit.len-in-Some.ensures.value)) positive fit)
           ])
     ]))
+
+pub impl-ShardCodec-2-reconstruct-returns-then-len-width-clause-restores :
+    goals.impl-ShardCodec-2-reconstruct-returns-then-len-width-clause-restores-goal
+impl-ShardCodec-2-reconstruct-returns-then-len-width-clause-restores k original values w ok =
+    let s = k.select in
+    let inputs = k.args.inputs.now in
+    let cap = k.fields_of-self.k in
+    let found = get_elem?-eq-get_or inputs None {n = s.i} grind in
+    let sizes = Complete.sizes cap k.fields_of-self.m inputs original values w (rw k.fields_of-self.is at ok) in
+    let size = sizes s.i k.in-Some.field-0 grind (grind (found)) in
+    let match_width : (s.width ≡ 0) ⊎ (s.width ≡ w) =
+      elim (let split : (Select.count inputs s.i ≡ 0) ⊎ (0 < Select.count inputs s.i) = omega in split) [
+        inl none ↦ inl (s.invariant.1.4 none)
+      | inr any ↦ inr (Select.width_of cap inputs s.i s.nodes s.basis s.width w s.invariant.1 any
+              (λ i a hi. sizes i a (omega (hi, s.invariant.0))))
+      ] in
+    grind (size, match_width, ok.4)
+
+pub impl-ShardCodec-2-reconstruct-returns-in_err-next-clause-restores : goals.impl-ShardCodec-2-reconstruct-returns-in_err-next-clause-restores-goal
+impl-ShardCodec-2-reconstruct-returns-in_err-next-clause-restores k original values width ok =
+       let sel = k.select in
+       let prep = Complete.ready k.fields_of-self.k k.fields_of-self.m k.args.inputs.now
+            sel.nodes sel.basis sel.width original values width
+            (rw (← (let eq : sel.i ≡ length k.args.inputs.now = grind in eq)) sel.invariant.1)
+            grind grind grind (rw k.fields_of-self.is at ok) in
+       let eq = k.from_samples-next.ensures.restored original values
+           (grind only (k.deref.ensures.value, k.deref-2.ensures.value, prep.0, prep.1)) in
+       grind only (eq, k.in_err-next.is)
+
+pub impl-ShardCodec-2-reconstruct-returns-then-not-agrees-clause-restores : goals.impl-ShardCodec-2-reconstruct-returns-then-not-agrees-clause-restores-goal
+impl-ShardCodec-2-reconstruct-returns-then-not-agrees-clause-restores k original values width ok =
+       let sel = k.select in
+       let prep = Complete.ready k.fields_of-self.k k.fields_of-self.m k.args.inputs.now
+            sel.nodes sel.basis sel.width original values width
+            (rw (← (let eq : sel.i ≡ length k.args.inputs.now = grind in eq)) sel.invariant.1)
+            grind grind grind (rw k.fields_of-self.is at ok) in
+       let eq = k.from_samples-next.ensures.restored original values
+           (grind only (k.deref.ensures.value, k.deref-2.ensures.value, prep.0, prep.1)) in
+       let found = get_elem?-eq-get_or k.args.inputs.now None {n = k.recover.j} grind in
+       let given = ok.5 k.recover.j grind in
+       let holds = k.agrees.ensures.value.1
+          (grind only (found, k.element-inputs.is, k.in_ok-next.is, eq, k.as_slice.ensures.value, prep.0, given)) in
+       grind only (holds, k.if-not-agrees.is)
