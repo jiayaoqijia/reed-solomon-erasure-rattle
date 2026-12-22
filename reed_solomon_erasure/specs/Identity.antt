@@ -1,0 +1,60 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    [], length, inl, inr, cond, eqb, ltb, refl, take, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌, ◌<◌, ◌≤◌
+from Rattle.reed_solomon_erasure.specs.StripeCode use at, Bytes
+from Rattle.reed_solomon_erasure.specs.Field use mul, mul_comm, mul_zero, mul_one
+from Rattle.reed_solomon_erasure.specs.Storage use Sources, row, dot, line
+from Rattle.reed_solomon_erasure.specs.Rows use weights, size, entry, Distinct, at_node
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_at
+from native.List use get_elem?-eq-get_or, take-length
+from native.Bits use bit_xor-zero, zero-bit_xor
+from native.Bool use eqb-eq-true_iff, eqb-eq-false_iff
+from std.Path use sym, ◌∙◌
+
+-- One column. Before the selected row contributes, the partial sum
+-- is zero. After it contributes, no subsequent row changes the sum.
+pub unit_dot : (nodes : Bytes) (inputs : Sources) (s j n : ℕ)
+    → Distinct nodes → s < length nodes → n ≤ length nodes → at (row inputs s) j < 256
+    → dot (weights nodes (at nodes s)) inputs j n ≡ cond (ltb s n) (at (row inputs s) j) 0
+unit_dot nodes inputs s j zero distinct hs hn bound = grind
+unit_dot nodes inputs s j (suc n) distinct hs hn bound =
+    let ih = unit_dot nodes inputs s j n distinct hs (omega hn) bound in
+    let factor = entry nodes (at nodes s) (length nodes) n hn ∙ at_node nodes n s distinct hn hs in
+    let v = at (row inputs s) j in
+    let w = at (row inputs n) j in
+    let split : (s ≡ n) ⊎ (s ≢ n) = omega in
+    elim split [
+      inl same ↦
+        let one : mul 1 w ≡ v = mul_comm 1 w ∙ rw (sym same) (mul_one v bound) in
+        rw (ih, factor, (eqb-eq-true_iff s n).1 same) (grind_qf (one, zero-bit_xor v))
+    | inr other ↦
+        let none : mul 0 w ≡ 0 = mul_comm 0 w ∙ mul_zero w in
+        rw (ih, factor, (eqb-eq-false_iff s n).1 other)
+           (grind_qf (none, bit_xor-zero (cond (ltb s n) v 0)))
+    ]
+
+abbrev pub Small : Bytes → Type 0
+Small xs = (i : ℕ) → i < length xs → at xs i < 256
+
+-- Copying a selected shard has the same value as interpolating it.
+copy_prefix : (nodes : Bytes) (inputs : Sources) (s width : ℕ)
+    → Distinct nodes → s < length nodes → Small (row inputs s) → width ≤ length (row inputs s)
+    → line (weights nodes (at nodes s)) inputs width ≡ take width (row inputs s)
+copy_prefix nodes inputs s zero distinct hs small bound = refl
+copy_prefix nodes inputs s (suc width) distinct hs small bound =
+    let xs = row inputs s in
+    let ih = copy_prefix nodes inputs s width distinct hs small (omega bound) in
+    let last = unit_dot nodes inputs s width (length nodes) distinct hs (omega) (small width bound) in
+    let picked : cond (ltb s (length nodes)) (at xs width) 0 ≡ at xs width = grind only hs in
+    rw (ih, size nodes (at nodes s) (length nodes), last, picked)
+       (sym (take_at xs width (get_elem?-eq-get_or xs 0 {n = width} bound)))
+
+pub copy_selected : (nodes : Bytes) (inputs : Sources) (s : ℕ)
+    → Distinct nodes → s < length nodes → Small (row inputs s)
+    → line (weights nodes (at nodes s)) inputs (length (row inputs s)) ≡ row inputs s
+copy_selected nodes inputs s distinct hs small =
+    copy_prefix nodes inputs s (length (row inputs s)) distinct hs small (omega)
+    ∙ take-length (row inputs s)

@@ -1,0 +1,28 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rows {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.reed_solomon_erasure.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use length, ◌+◌, ◌≡◌
+from Rattle.reed_solomon_erasure.specs.Rows use size, entry
+from Rattle.core.specs.Lemmas.Auto use with_elements
+
+pub rows-weights-returns-clause-size : needs.rows-weights-returns-clause-size-goal
+rows-weights-returns-clause-size k = grind (size k.args.nodes.now k.args.x k.loop-i.i)
+
+pub rows-weights-returns-clause-entries : needs.rows-weights-returns-clause-entries-goal
+rows-weights-returns-clause-entries k i small =
+    grind (entry k.args.nodes.now k.args.x (length k.args.nodes.now) i small)
+
+pub rows-product-loop-j-preserved : needs.rows-product-loop-j-preserved-goal
+rows-product-loop-j-preserved k =
+    let step : k.loop-j.j + 1 ≡ suc k.loop-j.j = omega in
+    grind (with_elements, step)
+
+pub rows-weights-loop-i-preserved : needs.rows-weights-loop-i-preserved-goal
+rows-weights-loop-i-preserved k =
+    let step : k.loop-i.i + 1 ≡ suc k.loop-i.i = omega in
+    grind (with_elements, step)

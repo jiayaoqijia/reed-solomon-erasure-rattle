@@ -1,0 +1,147 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A pointwise degree bound for byte polynomials. Below n means degree
+-- strictly less than n. Removing the value at an arbitrary point a
+-- leaves a factor X−a and a quotient with one lower degree bound.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    ℕ, bit_xor, refl, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌
+from std.Path use ap, sym, ◌∙◌
+from native.Bits use
+    bit_xor_comm, bit_xor_assoc, bit_xor_left_comm, bit_xor_cancel_left, bit_xor-eq-zero_iff,
+    bit_xor_self, bit_xor-lt-two-pow
+from Rattle.reed_solomon_erasure.specs.Field use
+    mul, mul_zero, mul_comm, mul_small, mul_pos, mul_distrib, mul_assoc
+
+abbrev pub Fn : Type 0
+Fn = ℕ → ℕ
+
+abbrev pub Vanishes : Fn → Type 0
+Vanishes f = (x : ℕ) → x < 256 → f x ≡ 0
+
+abbrev pub Below : ℕ → Fn → Type 0
+Below zero f = Vanishes f
+Below (suc n) f =
+    ((x : ℕ) → x < 256 → f x < 256)
+    × ((a : ℕ) → a < 256 → (q : Fn) × Below n q
+       × ((x : ℕ) → x < 256 → bit_xor (f x) (f a) ≡ mul (q x) (bit_xor x a)))
+
+small : (n : ℕ) (f : Fn) → Below n f → (x : ℕ) → x < 256 → f x < 256
+small zero f bound = λ x hx. omega (bound x hx)
+small (suc n) f bound = bound.0
+
+abbrev pub Points : ℕ → Fn → Type 0
+Points n nodes = ((i : ℕ) → i < n → nodes i < 256)
+    × ((i j : ℕ) → i < n → j < n → i ≢ j → nodes i ≢ nodes j)
+
+-- If f has n distinct roots then all its values vanish. The first
+-- n−1 points are roots of the quotient at the last point.
+pub roots : (n : ℕ) (nodes f : Fn) → Points n nodes → Below n f →
+    ((i : ℕ) → i < n → f (nodes i) ≡ 0) → Vanishes f
+roots zero nodes f valid bounded zeros = bounded
+roots (suc n) nodes f valid bounded zeros =
+    let a = nodes n in
+    let split = bounded.1 a (valid.0 n (omega)) in
+    let q = split.0 in
+    let lost : f a ≡ 0 = zeros n (omega) in
+    let shorter : Points n nodes = (λ i hi. valid.0 i (omega hi),
+      λ i j hi hj. valid.1 i j (omega hi) (omega hj)) in
+    let other : (i : ℕ) → i < n → q (nodes i) ≡ 0 = λ i hi.
+      let x = nodes i in
+      let apart = valid.1 i n (omega hi) (omega) (omega hi) in
+      let nz : bit_xor x a ≢ 0 = λ h. apart ((bit_xor-eq-zero_iff x a).0 h) in
+      let zero_product : mul (q x) (bit_xor x a) ≡ 0 =
+        sym (split.2 x (shorter.0 i hi)) ∙ (rw (zeros i (omega hi), lost) refl) in
+      let cannot : 0 < q x → ⊥ = λ h. absurd (omega (zero_product, mul_pos (q x) (bit_xor x a) h (omega nz))) in
+      omega cannot in
+    let ih = roots n nodes q shorter split.1 other in
+    λ x hx.
+      let zero_pair : bit_xor (f x) (f a) ≡ 0 = split.2 x hx ∙ (rw (ih x hx) refl) in
+      (bit_xor-eq-zero_iff (f x) (f a)).0 zero_pair ∙ lost
+
+pub add : (n : ℕ) (f g : Fn) → Below n f → Below n g →
+    Below n (λ x. bit_xor (f x) (g x))
+add zero f g left right = λ x hx. rw (left x hx, right x hx) refl
+add (suc n) f g left right =
+    (λ x hx. bit_xor-lt-two-pow 8 (f x) (g x) (left.0 x hx) (right.0 x hx),
+     λ a ha.
+       let l = left.1 a ha in
+       let r = right.1 a ha in
+       ((λ x. bit_xor (l.0 x) (r.0 x)), add n l.0 r.0 l.1 r.1, λ x hx.
+          let factor = bit_xor x a in
+          rw (bit_xor_assoc (f x) (g x) (bit_xor (f a) (g a)),
+              bit_xor_left_comm (g x) (f a) (g a), ← bit_xor_assoc (f x) (f a) (bit_xor (g x) (g a)),
+              l.2 x hx, r.2 x hx)
+             (sym (mul_distrib (l.0 x) (r.0 x) factor
+               (small n l.0 l.1 x hx) (small n r.0 r.1 x hx) (bit_xor-lt-two-pow 8 x a hx ha)))))
+
+pub unique : (n : ℕ) (nodes f g : Fn) → Points n nodes → Below n f → Below n g →
+    ((i : ℕ) → i < n → f (nodes i) ≡ g (nodes i)) → (x : ℕ) → x < 256 → f x ≡ g x
+unique n nodes f g valid left right same x hx =
+    let bounded = add n f g left right in
+    let zeros = roots n nodes (λ t. bit_xor (f t) (g t)) valid bounded
+      (λ i hi. (bit_xor-eq-zero_iff (f (nodes i)) (g (nodes i))).1 (same i hi)) in
+    (bit_xor-eq-zero_iff (f x) (g x)).0 (zeros x hx)
+
+pub zeros : (n : ℕ) → Below n (λ _. 0)
+zeros zero = λ x hx. refl
+zeros (suc n) = (λ x hx. omega, λ a ha. ((λ _. 0), zeros n, λ x hx. refl))
+
+pub constant : (n k : ℕ) → k < 256 → Below (suc n) (λ _. k)
+constant n k hk = (λ x hx. hk, λ a ha. ((λ _. 0), zeros n, λ x hx. bit_xor_self k))
+
+pub raise : (n : ℕ) (f : Fn) → Below n f → Below (suc n) f
+raise zero f z =
+    (small 0 f z, λ a ha. ((λ _. 0), zeros 0, λ x hx. rw (z x hx, z a ha) refl))
+raise (suc n) f h =
+    (h.0, λ a ha. let q = h.1 a ha in (q.0, raise n q.0 q.1, q.2))
+
+pub scale : (n : ℕ) (f : Fn) (c : ℕ) → Below n f → c < 256 →
+    Below n (λ x. mul (f x) c)
+scale zero f c bounded hc = λ x hx. rw (bounded x hx) refl
+scale (suc n) f c bounded hc =
+    (λ x hx. mul_small (f x) c, λ a ha.
+     let q = bounded.1 a ha in
+     ((λ x. mul (q.0 x) c), scale n q.0 c q.1 hc, λ x hx.
+        let sep = bit_xor x a in
+        let good = bit_xor-lt-two-pow 8 x a hx ha in
+        let ok = small n q.0 q.1 x hx in
+        rw (← mul_distrib (f x) (f a) c (bounded.0 x hx) (bounded.0 a ha) hc,
+            q.2 x hx, mul_assoc (q.0 x) sep c ok good hc, mul_comm sep c)
+          (sym (mul_assoc (q.0 x) c sep ok hc good))))
+
+-- To multiply by X−b, split the value at a into a difference times
+-- X−a and the prior quotient times a−b.
+linear_step : (u v q x a b : ℕ) → u < 256 → v < 256 → q < 256 → x < 256 → a < 256 → b < 256 →
+    bit_xor u v ≡ mul q (bit_xor x a) →
+    bit_xor (mul u (bit_xor x b)) (mul v (bit_xor a b))
+      ≡ mul (bit_xor u (mul q (bit_xor a b))) (bit_xor x a)
+linear_step u v q x a b hu hv hq hx ha hb diff =
+    let s = bit_xor x a in
+    let t = bit_xor a b in
+    let hs = bit_xor-lt-two-pow 8 x a hx ha in
+    let ht = bit_xor-lt-two-pow 8 a b ha hb in
+    let combine : bit_xor (mul u s) (mul u t) ≡ mul u (bit_xor x b) =
+      rw (mul_comm u s, mul_comm u t, ← mul_distrib s t u hs ht hu, mul_comm (bit_xor s t) u,
+          bit_xor_assoc x a (bit_xor a b), bit_xor_cancel_left a b) refl in
+    let shuffle : mul (mul q t) s ≡ bit_xor (mul u t) (mul v t) =
+      rw (mul_assoc q t s hq ht hs, mul_comm t s, ← mul_assoc q s t hq hs ht, ← diff)
+        (mul_distrib u v t hu hv ht) in
+    rw (mul_distrib u (mul q t) s hu (mul_small q t) hs, shuffle,
+        ← bit_xor_assoc (mul u s) (mul u t) (mul v t), combine) refl
+
+pub linear : (n : ℕ) (f : Fn) (b : ℕ) → Below n f → b < 256 →
+    Below (suc n) (λ x. mul (f x) (bit_xor x b))
+linear zero f b z hb =
+    (λ x hx. mul_small (f x) (bit_xor x b), λ a ha.
+      ((λ _. 0), zeros 0, λ x hx. rw (z x hx, z a ha) refl))
+linear (suc n) f b bounded hb =
+    (λ x hx. mul_small (f x) (bit_xor x b), λ a ha.
+       let t = bit_xor a b in
+       let q = bounded.1 a ha in
+       let reduced = scale n q.0 t q.1 (bit_xor-lt-two-pow 8 a b ha hb) in
+       ((λ x. bit_xor (f x) (mul (q.0 x) t)),
+        add (suc n) f (λ x. mul (q.0 x) t) bounded (raise n (λ x. mul (q.0 x) t) reduced),
+        λ x hx. linear_step (f x) (f a) (q.0 x) x a b
+            (bounded.0 x hx) (bounded.0 a ha) (small n q.0 q.1 x hx) hx ha hb (q.2 x hx)))

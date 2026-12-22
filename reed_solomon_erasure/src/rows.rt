@@ -1,0 +1,39 @@
+// Copyright 2026 The reed-solomon-erasure-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::field::{mul, inv};
+
+// The omitted term is identified by index. This also handles evaluation
+// at one of the nodes, where all other basis functions vanish.
+fn product(nodes: &[u8], skip: usize, x: u8) -> u8
+    ensures { result ≡ specs.product nodes.now skip x (length nodes.now) }
+{
+    let mut acc = 1u8;
+    let mut j = 0;
+    while j < nodes.len() {
+        if j != skip {
+            acc = mul(acc, x ^ nodes[j]);
+        }
+        j += 1;
+    }
+    acc
+}
+
+/// Lagrange coefficients in the same order as the surviving shards.
+pub fn weights(nodes: &[u8], x: u8) -> Vec<u8>
+    ensures size { length result ≡ length nodes.now }
+    ensures value { result ≡ specs.weights nodes.now x }
+    ensures entries {
+        (i : ℕ) → i < length nodes.now → specs.at result i ≡ specs.coefficient nodes.now x i
+    }
+{
+    let mut out = Vec::with_capacity(nodes.len());
+    let mut i = 0;
+    while i < nodes.len() {
+        let numerator = product(nodes, i, x);
+        let denominator = product(nodes, i, nodes[i]);
+        out.push(mul(numerator, inv(denominator)));
+        i += 1;
+    }
+    out
+}

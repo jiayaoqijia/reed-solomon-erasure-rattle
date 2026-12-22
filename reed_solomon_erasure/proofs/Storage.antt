@@ -1,0 +1,42 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Storage {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.reed_solomon_erasure.crate.needs {𝓁} as goals
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, None, [], ℕ, bit_xor, length, refl, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌++◌, ◌∷◌
+from Rattle.reed_solomon_erasure.specs use Bytes, at
+from Rattle.reed_solomon_erasure.specs.Storage use row, dot, line
+from native.List use elements, lengths, get_elem?, get_or, get_elem?-eq-get_or
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌, ◌-◌
+from Rattle.reed_solomon_erasure.specs use Input, agrees, Kept
+from native.List use get_or-append, get_or-append_right
+
+extend : (inputs : List Input) (out : List Bytes) (next : Bytes)
+    → Kept inputs out → agrees (get_or inputs (length out) None) next →
+    Kept inputs (out ++ [ next ])
+extend inputs out next old current i hi =
+    let split : (i < length out) ⊎ (i ≡ length out) = grind (lengths) in
+    elim split [
+      inl lt ↦ rw (get_or-append out [ next ] [] i lt) (old i lt)
+    | inr eq ↦
+        let len = length out in
+        let zero_offset : len - len ≡ 0 = omega in
+        rw (eq, get_or-append_right out [ next ] [] len omega, zero_offset) current
+    ]
+
+pub impl-ShardCodec-2-reconstruct-recover-preserved : goals.impl-ShardCodec-2-reconstruct-recover-preserved-goal
+impl-ShardCodec-2-reconstruct-recover-preserved k =
+    let found = get_elem?-eq-get_or k.args.inputs.now None {n = k.recover.j} grind in
+    (grind, grind (lengths), rw k.push-then-used-k.ensures.value
+        (extend k.args.inputs.now k.recover.out k.to_vec.result k.recover.invariant.2 (grind (with_elements, found))))
+
+pub impl-ShardCodec-2-reconstruct-recover-preserved-2 : goals.impl-ShardCodec-2-reconstruct-recover-preserved-2-goal
+impl-ShardCodec-2-reconstruct-recover-preserved-2 k =
+    let found = get_elem?-eq-get_or k.args.inputs.now None {n = k.recover.j} grind in
+    let same = k.agrees.ensures.value.0 k.if-not-agrees.is in
+    (grind, grind (lengths), rw k.push-2.ensures.value
+        (extend k.args.inputs.now k.recover.out k.in_ok-next.field-0 k.recover.invariant.2 (grind (same, found))))

@@ -4,6 +4,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Field
+pub mod Rows
+pub mod Storage
+
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from RattleGenerated.Prelude use
     inl, inr, Bool, List, None, Option, Some, [], bit_xor, cond, drop, eqb, false, leb, length, ltb, refl, take, true, ℕ, ⊤,

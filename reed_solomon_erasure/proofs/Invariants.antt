@@ -8,9 +8,49 @@ use Rattle.reed_solomon_erasure.crate.given {𝓁} as request
 from Rattle.reed_solomon_erasure.specs use Mapped
 from RattleGenerated.Prelude use length, ◌-◌, ◌≤◌
 
+from Rattle.reed_solomon_erasure.specs.Rows use product, prefix
+from RattleGenerated.Prelude use ◌≡◌
+
+
+from Rattle.reed_solomon_erasure.specs.Storage use dot, line, Kept
+
+
 abbrev pub transform : request.transform-given
 transform = record {
   columns = λ now. (now.i ≤ length now.left.now)
     × Mapped now.mode now.i now.left.now now.right.now now.u now.v;
   columns-measure = λ now. length now.left - now.i;
+}
+
+
+abbrev pub rows-product : request.rows-product-given
+rows-product = record {
+  loop-j = λ s. (s.j ≤ length s.nodes.now) × (s.acc ≡ product s.nodes.now s.skip s.x s.j);
+  loop-j-measure = λ s. length s.nodes - s.j;
+}
+
+abbrev pub rows-weights : request.rows-weights-given
+rows-weights = record {
+  loop-i = λ s. (s.i ≤ length s.nodes.now) × (s.out ≡ prefix s.nodes.now s.x s.i);
+  loop-i-measure = λ s. length s.nodes - s.i;
+}
+
+abbrev pub column : request.column-given
+column = record {
+  loop-i = λ s. (s.i ≤ length s.factors.now) × (s.sum ≡ dot s.factors.now s.inputs.now s.j s.i);
+  loop-i-measure = λ s. length s.factors - s.i;
+}
+
+abbrev pub interpolate : request.interpolate-given
+interpolate = record {
+  loop-j = λ s. (s.j ≤ s.width) × (length s.out ≡ s.j) × (s.out ≡ line s.factors.now s.inputs.now s.j);
+  loop-j-measure = λ s. s.width - s.j;
+}
+
+abbrev pub impl-ShardCodec-2-reconstruct : request.impl-ShardCodec-2-reconstruct-given
+impl-ShardCodec-2-reconstruct = record {
+  select = λ s. s.i ≤ length s.inputs.now;
+  select-measure = λ s. length s.inputs - s.i;
+  recover = λ s. (s.j ≤ length s.inputs.now) × (length s.out ≡ s.j) × Kept s.inputs.now s.out;
+  recover-measure = λ s. length s.inputs - s.j;
 }
