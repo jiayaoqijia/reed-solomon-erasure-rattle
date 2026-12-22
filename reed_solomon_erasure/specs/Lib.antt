@@ -14,3 +14,5 @@ unfoldable pub from Storage use Geometry, dot, line, Room, Kept
 pub mod Identity
 pub mod Polynomial
 pub mod Evaluation
+pub mod Recovery
+unfoldable pub from Recovery use Basis, encode_at

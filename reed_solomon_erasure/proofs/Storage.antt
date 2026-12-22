@@ -15,6 +15,14 @@ from RattleGenerated.Prelude use inl, inr, ◌⊎◌, ◌-◌
 from Rattle.reed_solomon_erasure.specs use Input, agrees, Kept
 from native.List use get_or-append, get_or-append_right
 
+from Rattle.reed_solomon_erasure.specs.Recovery use room, restore
+
+pub from_samples-returns-clause-restored : goals.from_samples-returns-clause-restored-goal
+from_samples-returns-clause-restored k original values samples =
+    let fits = room k.args.nodes.now k.args.inputs.now k.args.width original values samples in
+    let exact = restore k.args.nodes.now k.args.inputs.now k.args.width original values samples k.args.x grind in
+    grind (with_elements, fits, exact)
+
 extend : (inputs : List Input) (out : List Bytes) (next : Bytes)
     → Kept inputs out → agrees (get_or inputs (length out) None) next →
     Kept inputs (out ++ [ next ])
