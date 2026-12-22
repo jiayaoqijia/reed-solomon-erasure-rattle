@@ -16,9 +16,13 @@
 > Research only. This code is unaudited and unsuitable for production. Keep independent backups.
 
 Store `k` data shards with `m` parity shards. **Any `k` intact shards recover the entire stripe**,
-even if all the surviving shards are parity. For example, a 10+4 stripe can lose any four rows.
-`ShardCodec` accepts every positive pair with `k + m ≤ 256`. The specialized `ReedSolomon` API
-still accepts only 2+2.
+even when all surviving shards are parity. Mark losses with `None` and supply only intact rows.
+A 10+4 stripe can lose any four rows. An extra row conflicting with the reconstruction causes
+the call to fail. With exactly `k` rows, silent corruption can pass undetected.
+
+`ShardCodec` accepts all positive counts with `k + m ≤ 256`. The proofs cover encoding valid
+inputs, accepting valid stripes and recovering from known erasures. Rejection of malformed or
+inconsistent input is tested. The specialized `ReedSolomon` API still accepts only 2+2.
 
 This [Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 port targets the GF(256) backend of
@@ -48,9 +52,9 @@ pub fn recover(rs: &ReedSolomon, a: &[u8], b: &[u8]) -> Option<Stripe>
 
 | Evidence | Scope |
 |:--|:--|
-| Proved for `ShardCodec` | Valid shard counts, exact recovery from any sufficient set of intact rows and preservation of every supplied row on success. |
+| Proved for `ShardCodec` | Valid counts, exact encoding, acceptance of valid stripes, exact recovery from any sufficient set of intact rows and preservation of every supplied row on success. |
 | Proved for `ReedSolomon` | The 2+2 parity equations, verification, exact recovery and rejection when no valid completion exists. |
-| Tested for `ShardCodec` | End-to-end encoding, verification and refusal of bad inputs. The encoder and verifier contracts cover counts only. |
+| Tested for `ShardCodec` | Rejection of malformed shapes, insufficient survivors and inconsistent parity. Agreement with the Rust implementation. |
 | Compared with Rust | 3,312 masks over 46 layouts and 5,120 specialized 2+2 cases. |
 | No claim | Identifying corrupt rows, authenticating the data or validating storage hardware. |
 
@@ -117,6 +121,12 @@ flowchart TD
 ```
 
 ### What is proved
+
+For `ShardCodec::encode`, [`Data`](reed_solomon_erasure/specs/Systematic.antt) requires
+exactly `k` byte rows of equal positive width. Encoding must then succeed and return all
+`k + m` evaluations of their interpolating polynomial. For `ShardCodec::verify`, the `Full`
+condition means the supplied rows are the evaluations of one such polynomial in every
+column. In this case verification must return `Some(true)`.
 
 For `ShardCodec::reconstruct`, [`Known`](reed_solomon_erasure/specs/Complete.antt)
 requires `k + m` slots, at least `k` present rows, and agreement of every present row

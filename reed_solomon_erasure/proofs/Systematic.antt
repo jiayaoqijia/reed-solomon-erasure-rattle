@@ -1,0 +1,54 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Systematic {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, Some, None, inl, inr, refl, ◌≡◌, ◌+◌
+from native.List use get_elem?-eq-none
+from Rattle.reed_solomon_erasure.specs.Systematic use extend, nodes, complete, width, full_known
+use Rattle.reed_solomon_erasure.crate.needs {𝓁} as goals
+
+pub impl-ShardCodec-2-encode-pack-preserved : goals.impl-ShardCodec-2-encode-pack-preserved-goal
+impl-ShardCodec-2-encode-pack-preserved k =
+    let p = k.pack in
+    let xs = k.args.inputs.now in
+    (grind, rw k.i.is (elim k.if-i-len.branch [
+       inl take_it ↦ rw (take_it.stripe-is, take_it.push.ensures.value)
+         (extend xs p.stripe p.i (Some take_it.element-inputs.value) p.invariant.1 take_it.element-inputs.is)
+     | inr absent ↦ rw (absent.stripe-is, absent.push-else-i-len.ensures.value)
+         (extend xs p.stripe p.i None p.invariant.1
+           (get_elem?-eq-none xs (omega (absent.if-i-len.is, k.len-2.ensures.value))))
+    ]))
+
+pub impl-ShardCodec-2-encode-returns-clause-encoded : goals.impl-ShardCodec-2-encode-returns-clause-encoded-goal
+impl-ShardCodec-2-encode-returns-clause-encoded k w valid =
+    let a = k.args.self.now.0 in
+    let b = k.args.self.now.1 in
+    let end : k.pack.i ≡ a + b = grind in
+    let known = complete a b k.args.inputs.now k.pack.stripe w grind valid (rw end at k.pack.invariant.1) in
+    let result = k.reconstruct.ensures.restores (nodes a) k.args.inputs.now w
+        (grind only (k.deref.ensures.value, known)) in
+    grind only (k.deref.ensures.value, known.0, result)
+
+pub impl-ShardCodec-2-verify-check-preserved : goals.impl-ShardCodec-2-verify-check-preserved-goal
+impl-ShardCodec-2-verify-check-preserved k =
+    (grind, rw (k.i.is, k.push.ensures.value)
+       (extend k.args.inputs.now k.check.stripe k.check.i (Some k.element-inputs-2.value)
+          k.check.invariant.1 k.element-inputs-2.is))
+
+pub impl-ShardCodec-2-verify-returns-then-len-width-clause-accepts :
+    goals.impl-ShardCodec-2-verify-returns-then-len-width-clause-accepts-goal
+impl-ShardCodec-2-verify-returns-then-len-width-clause-accepts k points values w good =
+    let sizes = width k.args.self.now.0 k.args.self.now.1 k.args.inputs.now points values w good in
+    let first = sizes 0 k.element-inputs.value grind k.element-inputs.is in
+    let current = sizes k.check.i k.element-inputs-2.value grind k.element-inputs-2.is in
+    grind only (first, current, k.len-width.ensures.value, k.len-4.ensures.value, k.if-len-width.is)
+
+pub impl-ShardCodec-2-verify-returns-clause-accepts : goals.impl-ShardCodec-2-verify-returns-clause-accepts-goal
+impl-ShardCodec-2-verify-returns-clause-accepts k points values w good =
+    let end : k.check.i ≡ length k.args.inputs.now = grind in
+    let known = full_known k.args.self.now.0 k.args.self.now.1 k.args.inputs.now k.check.stripe
+            points values w good (rw end at k.check.invariant.1) in
+    let result = k.reconstruct.ensures.restores points values w (grind only (k.deref.ensures.value, known)) in
+    grind only (result, k.is_some.ensures.value)

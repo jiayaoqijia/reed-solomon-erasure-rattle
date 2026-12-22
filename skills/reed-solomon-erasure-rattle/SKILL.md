@@ -39,7 +39,9 @@ dependencies. In this repository use `"//reed_solomon_erasure"`.
 - For the `restores` clause, establish [`Known`](../../reed_solomon_erasure/specs/Complete.antt).
   It needs at least `k` survivors and agreement with one positive-width stripe on every supplied
   position. Use nodes `0..k` for systematic data. Count and retention apply on every success.
-  The configurable encoder and verifier have count contracts only. Test their functional behavior.
+- For `encode`, establish [`Data`](../../reed_solomon_erasure/specs/Systematic.antt) to obtain
+  the exact complete stripe from `encoded`. For `verify`, `Full` implies `Some(true)`.
+  Treat rejection of bad shapes and parity mismatches as tested behavior.
 
 ## Specialized 2+2 calls
 

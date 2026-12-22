@@ -46,6 +46,7 @@ fn invalid() {
     assert!(codec.verify(&[a, b, a]).is_none());
     assert!(codec.verify(&[a, b, a, b, a]).is_none());
     assert!(codec.verify(&[a, b, a, &[]]).is_none());
+    assert!(codec.verify(&[&[], &[], &[], &[]]).is_none());
     assert!(codec.verify(&[a, b, long, b]).is_none());
     assert!(codec.reconstruct(&[Some(a), Some(b), None]).is_none());
     assert!(codec.reconstruct(&[Some(a), Some(b), None, None, None]).is_none());
@@ -79,6 +80,8 @@ fn main() {
         let masks = word(&input, &mut at);
         let n = k + m;
         let codec = ShardCodec::new(k, m).unwrap();
+        assert!(codec.data_shards() == k);
+        assert!(codec.parity_shards() == m);
         let mut stripe: Vec<&[u8]> = Vec::new();
         for _ in 0..n {
             stripe.push(&input[at..at + width]);

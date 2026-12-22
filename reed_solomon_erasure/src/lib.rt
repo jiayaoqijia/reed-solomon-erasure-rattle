@@ -1,7 +1,7 @@
 // Copyright 2026 The reed-solomon-erasure-rattle Authors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Systematic Reed-Solomon storage code with two data and two parity shards.
+//! Systematic Reed-Solomon storage over GF(256), with a specialized 2+2 API.
 #![targets("x86_64-linux")]
 #![total]
 
@@ -325,6 +325,10 @@ pub type Shards = Vec<Vec<u8>>;
 impl ShardCodec {
     /// Encode k nonempty equally long shards into a complete stripe.
     pub fn encode(&self, inputs: &[&[u8]]) -> Option<Shards>
+        ensures encoded {
+            (w : ℕ) → specs.Data self.now.0 inputs.now w →
+            result ≡ Some (specs.stripe (specs.nodes self.now.0) inputs.now w (self.now.0 + self.now.1))
+        }
         ensures count {
             (out : _) → result ≡ Some out →
             (length inputs.now ≡ self.now.0) × (length out ≡ self.now.0 + self.now.1)
@@ -334,17 +338,24 @@ impl ShardCodec {
             return None;
         }
         let mut stripe = Vec::with_capacity(self.k + self.m);
-        for &source in inputs {
-            stripe.push(Some(source));
-        }
-        for _ in 0..self.m {
-            stripe.push(None);
+        let mut i = 0;
+        'pack: while i < self.k + self.m {
+            if i < inputs.len() {
+                stripe.push(Some(inputs[i]));
+            } else {
+                stripe.push(None);
+            }
+            i += 1;
         }
         self.reconstruct(&stripe)
     }
 
     /// Return None on invalid shape, false on inconsistent parity.
     pub fn verify(&self, inputs: &[&[u8]]) -> Option<bool>
+        ensures accepts {
+            (points : _) (values : _) (w : ℕ) →
+            specs.Full self.now.0 self.now.1 inputs.now points values w → result ≡ Some true
+        }
         ensures count { (v : _) → result ≡ Some v → length inputs.now ≡ self.now.0 + self.now.1 }
     {
         if inputs.len() != self.k + self.m || inputs.is_empty() {
@@ -355,11 +366,14 @@ impl ShardCodec {
             return None;
         }
         let mut stripe = Vec::with_capacity(inputs.len());
-        for &source in inputs {
+        let mut i = 0;
+        'check: while i < inputs.len() {
+            let source = inputs[i];
             if source.len() != width {
                 return None;
             }
             stripe.push(Some(source));
+            i += 1;
         }
         Some(self.reconstruct(&stripe).is_some())
     }

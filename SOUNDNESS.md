@@ -38,10 +38,18 @@ by people and tested against the crate. The proof checks the Rattle implementati
    The first `k` rows thus recover the original data when the original nodes are `0..k`.
 
 Even outside `Known`, any returned stripe has the required count and matches the supplied rows.
-We do not claim a full characterization of rejection for `ShardCodec`. Its `encode` and `verify`
-wrappers have count contracts. Their functional behavior, including detection of conflicting
-parity and malformed widths, is tested. No proof assumes that an arbitrary set of received
-bytes came from the intended writer.
+The [systematic encoder](reed_solomon_erasure/specs/Systematic.antt) starts from `Data`,
+which requires `k` positive, equal-width byte rows. Its loop preserves every index while
+appending the data and marking all parity positions missing. At the consecutive original
+nodes each evaluation gives the corresponding data row. This establishes `Known` without
+assuming the encoding result. Applying `restores` yields the exact full stripe.
+
+For a complete valid stripe (`Full`), every supplied row has the prescribed positive width.
+The [verifier proof](reed_solomon_erasure/proofs/Systematic.antt) shows that every slot stays
+present in order. The recovery theorem guarantees success and the verifier returns `Some(true)`.
+This direction alone does not show that every accepted stripe is valid. Tests cover rejection
+of bad parity, malformed widths and insufficient survivors. No proof assumes that arbitrary
+received bytes came from the intended writer.
 
 ## Specialized 2+2 recovery
 
