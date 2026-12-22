@@ -1,0 +1,45 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ℕ, length, ◌<◌, ◌≡◌, ◌++◌, ◌∷◌
+from Rattle.reed_solomon_erasure.specs.StripeCode use Bytes, at
+from Rattle.reed_solomon_erasure.specs.Storage use Sources, row, line, Room
+from Rattle.reed_solomon_erasure.specs.Polynomial use Points
+from Rattle.reed_solomon_erasure.specs.Identity use Small
+from Rattle.reed_solomon_erasure.specs.Evaluation use Sampled, recover_line, width_of_line
+from Rattle.reed_solomon_erasure.specs.Rows use weights
+from std.Path use sym
+
+-- The original values have the common width and are genuine byte rows.
+abbrev pub Original : Bytes → Sources → ℕ → Type 0
+Original nodes inputs width =
+    (length inputs ≡ length nodes)
+    × Points (length nodes) (at nodes)
+    × ((i : ℕ) → i < length nodes → (length (row inputs i) ≡ width) × Small (row inputs i))
+
+abbrev pub encode_at : Bytes → Sources → ℕ → ℕ → Bytes
+encode_at nodes inputs width x = line (weights nodes x) inputs width
+
+abbrev pub stripe : Bytes → Sources → ℕ → ℕ → List Bytes
+stripe nodes inputs width zero = []
+stripe nodes inputs width (suc n) = stripe nodes inputs width n ++ [ encode_at nodes inputs width n ]
+
+abbrev pub Basis : Bytes → Sources → ℕ → Bytes → Sources → Type 0
+Basis chosen survivors width nodes inputs =
+    Original nodes inputs width
+    × (length nodes ≡ length chosen)
+    × (length survivors ≡ length chosen)
+    × Points (length chosen) (at chosen)
+    × Sampled nodes inputs width chosen survivors
+
+pub room : (chosen : Bytes) (survivors : Sources) (width : ℕ) (nodes : Bytes) (inputs : Sources)
+    → Basis chosen survivors width nodes inputs → Room (length chosen) survivors width
+room chosen survivors width nodes inputs samples =
+    (samples.2, λ i small. rw (samples.4 i small, width_of_line (weights nodes (at chosen i)) inputs width) omega)
+
+pub restore : (chosen : Bytes) (survivors : Sources) (width : ℕ) (nodes : Bytes) (inputs : Sources)
+    → Basis chosen survivors width nodes inputs → (x : ℕ) → x < 256 →
+    encode_at chosen survivors width x ≡ encode_at nodes inputs width x
+restore chosen survivors width nodes inputs samples =
+    recover_line nodes chosen inputs survivors width samples.1 samples.0.1.0 samples.3 samples.0.2 samples.4
