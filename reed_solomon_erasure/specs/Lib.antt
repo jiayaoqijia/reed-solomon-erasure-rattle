@@ -18,3 +18,5 @@ pub mod Recovery
 unfoldable pub from Recovery use Basis, encode_at
 pub mod Select
 pub mod Complete
+unfoldable pub from Complete use Known
+unfoldable pub from Recovery use stripe

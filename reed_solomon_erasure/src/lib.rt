@@ -367,6 +367,11 @@ impl ShardCodec {
     /// Rebuild from the first k surviving rows and check every surplus row.
     /// This cannot identify silent corruption among the k selected rows.
     pub fn reconstruct(&self, inputs: &[Option<&[u8]>]) -> Option<Shards>
+        ensures restores {
+            (original : _) (values : _) (width : ℕ) →
+            specs.Known self.now.0 self.now.1 inputs.now original values width →
+            result ≡ Some (specs.stripe original values width (length inputs.now))
+        }
         ensures retained { (out : _) → result ≡ Some out → specs.Kept inputs.now out }
         ensures count {
             (out : _) → result ≡ Some out →
@@ -409,8 +414,7 @@ impl ShardCodec {
                     continue;
                 }
             }
-            let factors = rows::weights(&nodes, j as u8);
-            let next = interpolate(&factors, &basis, width)?;
+            let next = from_samples(&nodes, &basis, width, j as u8)?;
             if !agrees(input, next.as_slice()) {
                 return None;
             }
