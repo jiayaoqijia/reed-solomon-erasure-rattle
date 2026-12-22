@@ -2,7 +2,8 @@
 
 For ordinary bugs, include a minimal synthetic example. Follow [SECURITY.md](SECURITY.md) for private reports.
 
-1. Read the [column definition](reed_solomon_erasure/specs/StripeCode.antt) and the
+1. Read the [2+2 equations](reed_solomon_erasure/specs/StripeCode.antt),
+   the [general recovery conditions](reed_solomon_erasure/specs/Complete.antt) and the
    [contracts](reed_solomon_erasure/src/lib.rt). Preserve the accepted inputs and the guarantees for callers.
 2. Explain any difference from
    [reed-solomon-erasure 6.0.0](https://docs.rs/reed-solomon-erasure/6.0.0/reed_solomon_erasure/).

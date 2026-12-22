@@ -16,8 +16,9 @@ The upstream [build script](https://github.com/rust-rse/reed-solomon-erasure/blo
 specifies the field polynomial. The systematic matrix uses the first rows of the Vandermonde matrix,
 as described in [SOUNDNESS.md](SOUNDNESS.md).
 
-Cargo downloads this release for the oracle and benchmark. No Rust implementation code is included here.
-The Rattle code specializes the mathematical definition to four evaluation points. Its inverse tables
+Cargo downloads this release for both oracles and the benchmark. No Rust implementation code is included here.
+The configurable code uses byte evaluation points and checks its power and logarithm tables
+against polynomial reduction. The 2+2 implementation specializes the definition to four points. Its inverse tables
 are derived from the two byte functions in the specification and checked in the proof.
 The upstream project is [seeking maintainers](https://github.com/rust-rse/reed-solomon-erasure/issues/88).
 

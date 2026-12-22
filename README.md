@@ -2,7 +2,7 @@
 <h1 align="center">reed-solomon-erasure-rattle</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/GF%28256%29-2%20%2B%202-28548a" alt="GF(256), two data and two parity">
+  <img src="https://img.shields.io/badge/GF%28256%29-up%20to%20256%20shards-28548a" alt="GF(256), up to 256 shards">
   <img src="https://img.shields.io/badge/recovery-proved-208054" alt="Recovery proved">
   <img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="GPL-3.0-only">
 </p>
@@ -15,15 +15,18 @@
 > [!WARNING]
 > Research only. This code is unaudited and unsuitable for production. Keep independent backups.
 
-Two data shards and two parity shards form a stripe. Lose **any two** of the four and the remaining pair
-determines every byte. This port of
-[reed-solomon-erasure 6.0.0](https://docs.rs/reed-solomon-erasure/6.0.0/reed_solomon_erasure/)
-implements the 2+2 layout of its GF(256) backend in
-[Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+Store `k` data shards with `m` parity shards. **Any `k` intact shards recover the entire stripe**,
+even if all the surviving shards are parity. For example, a 10+4 stripe can lose any four rows.
+`ShardCodec` accepts every positive pair with `k + m ≤ 256`. The specialized `ReedSolomon` API
+still accepts only 2+2.
+
+This [Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
+port targets the GF(256) backend of
+[reed-solomon-erasure 6.0.0](https://docs.rs/reed-solomon-erasure/6.0.0/reed_solomon_erasure/).
 The Rust crate serves as a comparison for tests and benchmarks. Its
 [upstream repository](https://github.com/rust-rse/reed-solomon-erasure/issues/88) is seeking maintainers.
 
-This [example](example/src/main.rt) discards **both data shards**. The proof shows that the first two
+This specialized 2+2 [example](example/src/main.rt) discards **both data shards**. The proof shows that the first two
 outputs equal the originals for every pair of nonempty inputs of the same length.
 
 ```rust
@@ -45,18 +48,18 @@ pub fn recover(rs: &ReedSolomon, a: &[u8], b: &[u8]) -> Option<Stripe>
 
 | Evidence | Scope |
 |:--|:--|
-| Proved | Each parity byte equals the specified polynomial evaluation. |
-| Proved | Any two or more survivors of a valid stripe recover that exact stripe. |
-| Proved | Every returned stripe satisfies the parity equations and matches all supplied shards. |
-| Tested | 5,120 cases against Rust, with every data byte pair and all 16 presence masks. |
-| No claim | Identifying corrupt shards, validating storage hardware or supporting other shard counts. |
+| Proved for `ShardCodec` | Valid shard counts, exact recovery from any sufficient set of intact rows and preservation of every supplied row on success. |
+| Proved for `ReedSolomon` | The 2+2 parity equations, verification, exact recovery and rejection when no valid completion exists. |
+| Tested for `ShardCodec` | End-to-end encoding, verification and refusal of bad inputs. The encoder and verifier contracts cover counts only. |
+| Compared with Rust | 3,312 masks over 46 layouts and 5,120 specialized 2+2 cases. |
+| No claim | Identifying corrupt rows, authenticating the data or validating storage hardware. |
 
 ## Features
 
 - Arbitrary nonempty, equal-length byte shards. No padding or block multiple is required.
-- Separate parity generation and verification. The two data inputs remain untouched.
+- Separate parity generation and verification. The data inputs remain untouched.
 - A missing shard is `None`. Recovery returns a complete stripe in storage order or rejects the inputs.
-- A third or fourth supplied row must agree with the reconstruction.
+- Each row beyond the first `k` survivors must agree with the reconstruction.
 
 ## Quickstart
 
@@ -78,12 +81,28 @@ bazel run //example --jobs=6
 mkdir -p tests/vectors
 cargo run --release --manifest-path tests/oracle/Cargo.toml > tests/vectors/data
 bazel run //tests/vector_test --jobs=6 -- "$PWD/tests/vectors/data"
+cargo run --release --manifest-path tests/shard_oracle/Cargo.toml > tests/vectors/shards.bin
+bazel run //tests/shard_test --jobs=6 -- "$PWD/tests/vectors/shards.bin"
 ```
 
 The example prints `Recovered [1, 2, 3] and [4, 5, 6]`.
-The comparison prints `vector_test: 5120 passed, 0 failed`.
+The comparisons print `vector_test: 5120 passed, 0 failed` and `shard_test: 3312 passed, 0 failed`.
 
 ## Formal verification
+
+`ShardCodec` treats each byte column as a polynomial of degree less than `k`. The storage
+index is the evaluation point. For data at positions `0..k` (excluding `k`), the first `k`
+evaluations reproduce those bytes. The remaining evaluations are parity.
+
+```mermaid
+flowchart LR
+    A["k intact rows at distinct positions"] --> B["Interpolate each byte column"]
+    B --> C["Agree at k points"]
+    C --> D["Equal at every storage position"]
+    D --> E["Recover data and parity"]
+```
+
+The specialized 2+2 code uses direct equations for the six possible survivor pairs.
 
 ```mermaid
 flowchart TD
@@ -99,7 +118,15 @@ flowchart TD
 
 ### What is proved
 
-The [mathematical definition](reed_solomon_erasure/specs/StripeCode.antt) describes a stripe as four lists.
+For `ShardCodec::reconstruct`, [`Known`](reed_solomon_erasure/specs/Complete.antt)
+requires `k + m` slots, at least `k` present rows, and agreement of every present row
+with the same stripe of positive width. The [contract](reed_solomon_erasure/src/lib.rt)
+then guarantees success and exact equality of all returned rows with that stripe.
+For any input, even outside `Known`, success preserves every supplied row and the row count.
+This leaves open the converse question of exactly when the general decoder rejects input.
+The [proof notes](SOUNDNESS.md) trace the selection, interpolation and recovery steps.
+
+For `ReedSolomon`, the [mathematical definition](reed_solomon_erasure/specs/StripeCode.antt) describes a stripe as four lists.
 `Code` means that all lengths agree and are positive, and each pair of parity bytes satisfies the two
 field equations. `Completion` adds two conditions. At least two shards must be available, and every
 available shard must match the corresponding list.
@@ -126,13 +153,14 @@ A human must review the correspondence between the field definition, storage for
 The result relies on AnTT, Rattle, the build chain and the machine model. Resource exhaustion can abort
 execution. See [SOUNDNESS.md](SOUNDNESS.md).
 
-### What it took
-
-The library has 165 lines of code, 28 of contracts, 61 of specification and 185 of proof, excluding
-comments and blank lines. Most of the proof concerns a single column and the way a loop preserves
-every earlier column.
-
 ## Design
+
+`ShardCodec` scans the input in index order, selecting the first `k` available rows. It copies
+those rows and computes interpolation weights for each other position. The same weights apply
+to every byte column in that row. A conflict with an extra survivor returns `None`. For a large
+stripe, allow space for the entire owned output as well as the original inputs.
+
+### Specialized 2+2 equations
 
 At one position the data bytes are a and b. The unique linear polynomial through (0, a) and (1, b) is
 `f(t) = a + t(a + b)` in GF(256). The parity bytes are `f(2)` and `f(3)`. Addition is XOR. Multiplication
@@ -155,7 +183,24 @@ All six choices of survivors are covered. [SOUNDNESS.md](SOUNDNESS.md) gives the
 
 ## API
 
-The [library](reed_solomon_erasure/src/lib.rt) exposes `ReedSolomon`, `Pair` and `Stripe`.
+### Configurable shard counts
+
+`ShardCodec::new(k, m)` returns `Option<ShardCodec>`. Both counts must be positive and their
+sum at most 256. Read the counts with `data_shards()` and `parity_shards()`.
+`Shards` is `Vec<Vec<u8>>` in storage order, data first.
+
+| Call | Input | Result |
+|:--|:--|:--|
+| `codec.encode(data)` | `&[&[u8]]` with `k` rows | `Option<Shards>` with all `k + m` rows |
+| `codec.verify(rows)` | `&[&[u8]]` with `k + m` rows | `None` for malformed shape, otherwise `Some(true)` or `Some(false)` for agreement |
+| `codec.reconstruct(slots)` | `&[Option<&[u8]>]` with `k + m` slots | `Option<Shards>` with the full stripe |
+
+Keep missing slots in place. For 3+2, `[None, Some(b), None, Some(p), Some(q)]` uses
+positions 1, 3 and 4. Passing a shorter list would lose the evaluation points.
+
+### Specialized 2+2 API
+
+The [library](reed_solomon_erasure/src/lib.rt) also exposes `ReedSolomon`, `Pair` and `Stripe`.
 A pair contains two owned byte vectors. A stripe contains four, always in order A, B, P, Q.
 
 | Call | Result |
@@ -167,13 +212,13 @@ A pair contains two owned byte vectors. A stripe contains four, always in order 
 
 `encode` and `verify` take byte slices. `reconstruct` takes four optional byte slices. An empty slice is
 present and invalid. The Rust API accepts generic mutable shard containers and reports separate error kinds.
-The port uses fixed arity, borrowed inputs and newly allocated outputs.
+Both APIs borrow inputs and allocate owned outputs. Only the specialized API uses fixed arity.
 
 ## What is missing
 
-The port omits other shard counts, GF(2¹⁶), generic field types, streaming, explicit SIMD and in-place
+The port omits GF(2¹⁶), generic field types, streaming, explicit SIMD and in-place
 repair. It always checks extra survivors for consistency. Rust's reconstruction may leave inconsistent
-present shards alone. With exactly two survivors there is no extra parity check to distinguish a corrupt
+present shards alone. With exactly `k` survivors there is no extra parity check to distinguish a corrupt
 input from a different stripe. The caller must know which shards are missing.
 
 ## AI skill
@@ -194,6 +239,13 @@ the proof of a caller. The [plugin manifest](.claude-plugin/plugin.json) describ
 
 ## Tests
 
+The [configurable oracle](tests/shard_oracle/src/main.rs) tries every loss pattern for every
+layout with 2 through 8 total shards. Larger layouts sample masks around the recovery threshold,
+including five layouts at 256 total shards. The [replay](tests/shard_test/src/main.rs) compares
+encoded bytes and all reconstructed rows with Rust. Of 3,312 masks, 1,952 recovered exactly and
+1,360 had too few survivors. Separate assertions cover invalid counts and widths, an altered last
+byte and conflicts in both selected and extra rows.
+
 The [Rust oracle](tests/oracle/src/main.rs) encodes 320 stripes. The first 256 cover all 65,536 possible
 data byte pairs. Another 64 exercise lengths from 1 through 4,097 bytes, including boundaries around
 64, 128, 256 and 4,096. For each stripe, Rust runs all 16 masks and checks every successful reconstruction
@@ -206,7 +258,7 @@ byte and conflicting survivors.
 
 ### Planted bugs
 
-We changed one value at a time and rebuilt the library. Twelve changes were refused by a contract
+For the specialized 2+2 code we changed one value at a time and rebuilt the library. Twelve changes were refused by a contract
 or by a proof over a wrong value. The originals built again after restoration.
 
 | Operation | Changes |
@@ -219,7 +271,21 @@ or by a proof over a wrong value. The originals built again after restoration.
 An earlier attempt to change the divisor also changed a proof step's name. We excluded that run
 and substituted the wrong inverse table while keeping the step names intact.
 
+For the configurable code, seven changes during development and two more after connecting
+the recovery theorem failed on an open goal or an incorrect value. Both unmodified controls
+built in each round.
+
+| Operation | Changes |
+|:--|:--|
+| Counts | Reject a total of 256, allow zero data rows, or return the data count for the parity count. |
+| Interpolation | Replace a coefficient with one, always evaluate at zero, or omit the last column. |
+| Recovery | Append an empty row, require more than `k` selected rows, or record every selected index as one. |
+
+We excluded two additional failures involving a missing proof field and an unsuccessful tactic.
+
 ## Benchmarks
+
+These earlier measurements cover the specialized 2+2 API only.
 
 Best of nine runs in nanoseconds per stripe on an Intel Xeon at 2.20 GHz, x86-64 Linux.
 Both Rust 1.97.1 columns use release mode, LTO, one code generation unit and the default crate features.
@@ -256,11 +322,12 @@ RUSTFLAGS="-C target-feature=+avx2" cargo run --release --manifest-path bench/ru
 
 **Can I replace a missing shard with an empty slice?** Use `None`. A present, empty row violates the length rule.
 
-**Why does a reconstruction return all four rows?** A caller can verify or store the result directly.
+**Why does a reconstruction return the entire stripe?** A caller can verify or store the result directly.
 The contract relates every supplied row to the corresponding output, including parity rows.
 
-**Can I detect corruption using two surviving rows?** Any two equal, nonempty rows determine a codeword.
-For recovery of the original, establish that the two survivors belong to that original.
+**Can I detect corruption with exactly `k` surviving rows?** Any `k` nonempty rows of the same
+width in distinct slots determine a codeword. Establish that the survivors belong to the original
+stripe before relying on the recovered data.
 
 ## Security
 

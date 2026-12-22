@@ -1,10 +1,10 @@
 ---
 name: reed-solomon-erasure-rattle
-description: "Use and verify systematic 2+2 Reed-Solomon storage recovery in Rattle. Encode two byte shards, verify parity, or recover missing shards from any two survivors."
+description: "Encode and verify GF(256) storage stripes in Rattle. Recover up to 256 total shards from any k intact positions. Includes the specialized 2+2 API."
 license: GPL-3.0-only
 ---
 
-# Two data shards and two parity shards
+# Reed–Solomon storage recovery
 
 This is an unaudited research library. Use synthetic data and keep independent backups.
 
@@ -26,7 +26,22 @@ local_path_override(
 Alongside `"@rattle//library/std"`, add `"@reed_solomon_erasure_rattle//reed_solomon_erasure"` to the target's
 dependencies. In this repository use `"//reed_solomon_erasure"`.
 
-## Call the library
+## Configurable layouts
+
+- Import `reed_solomon_erasure::ShardCodec`. Use `ShardCodec::new(k, m)` with positive data
+  and parity counts totaling at most 256. Handle `None` for an invalid configuration.
+- Pass `k` equal-length nonempty byte slices as `&[&[u8]]` to `codec.encode`. Success returns
+  the entire stripe as owned vectors, data first. Pass all `k + m` slices to `codec.verify`.
+  Treat invalid shape (`None`) separately from inconsistent parity (`Some(false)`).
+- For `codec.reconstruct` use `&[Option<&[u8]>]` in storage order with exactly `k + m` slots.
+  Leave `None` in each missing position. Check provenance before selecting the survivors.
+  A different valid stripe can fit exactly `k` corrupted rows.
+- For the `restores` clause, establish [`Known`](../../reed_solomon_erasure/specs/Complete.antt).
+  It needs at least `k` survivors and agreement with one positive-width stripe on every supplied
+  position. Use nodes `0..k` for systematic data. Count and retention apply on every success.
+  The configurable encoder and verifier have count contracts only. Test their functional behavior.
+
+## Specialized 2+2 calls
 
 - Import `reed_solomon_erasure::ReedSolomon`. The constructor accepts exactly `new(2, 2)`.
 - Keep the order A, B, P, Q. A and B are nonempty data shards of equal length.
@@ -38,7 +53,7 @@ dependencies. In this repository use `"//reed_solomon_erasure"`.
 - Reject an absent reconstruction. Never infer that an available shard was uncorrupted merely because two
   survivors admit a solution. The caller must identify erasures and establish the provenance of survivors.
 
-## Prove recovery
+## Prove a 2+2 round trip
 
 Follow [the example](../../example/src/main.rt) and [its proof](../../example/proofs/Lib.antt).
 Obtain `Code (a, b, p, q)` from the encoder. A proof of `Completion` needs two or more available arguments,
