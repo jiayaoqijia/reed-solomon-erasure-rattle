@@ -1,10 +1,54 @@
 # What the proofs show
 
-The [specification](reed_solomon_erasure/specs/StripeCode.antt) defines a systematic storage code with
-two data shards A, B and two parity shards P, Q. The [contracts](reed_solomon_erasure/src/lib.rt)
-cover all inputs to the four public operations.
+There are two [public interfaces](reed_solomon_erasure/src/lib.rt). Both use the same byte
+polynomial. The configurable decoder has a recovery theorem. The specialized decoder also
+has a converse characterizing all successful results.
 
-## From the field to one column
+## Configurable recovery
+
+Let `k` be the number of data rows and `m` the number of parity rows, both positive, with
+`k + m ≤ 256`. Each byte column defines a polynomial of degree below `k`. Row `i` stores
+the evaluation at the field element represented by byte `i`. Taking the original nodes
+to be the integers from zero through `k − 1` makes this systematic. The crate constructs
+a Vandermonde matrix and normalizes its first `k` rows to the identity. Lagrange
+interpolation evaluates the unique polynomial with those same initial values.
+This correspondence with the upstream algorithm is a mathematical argument reviewed
+by people and tested against the crate. The proof checks the Rattle implementation.
+
+1. [Field](reed_solomon_erasure/specs/Field.antt) checks the entire cycle of powers of X
+   against `twice`, and the logarithms against that cycle. Multiplication treats zero
+   separately. Inversion is used on nonzero denominators.
+2. [Rows](reed_solomon_erasure/specs/Rows.antt) defines one coefficient for each chosen point.
+   At point `x`, coefficient `i` is the product over `j ≠ i` of
+   `(x XOR node[j]) / (node[i] XOR node[j])` in the field. Distinct nodes make the denominators
+   nonzero. At a chosen point the coefficients select its row, as shown by
+   [`copy_selected`](reed_solomon_erasure/specs/Identity.antt).
+3. [Polynomial](reed_solomon_erasure/specs/Polynomial.antt) defines a degree bound recursively.
+   Removing a root lowers the bound. Two functions below degree `k` agreeing at `k` distinct
+   points agree everywhere because their difference vanishes there.
+   [Evaluation](reed_solomon_erasure/specs/Evaluation.antt) applies this to every byte column.
+4. [`Known`](reed_solomon_erasure/specs/Complete.antt) quantifies over an original set of `k`
+   distinct byte positions and `k` byte rows of one positive width. The input has `k + m`
+   slots with at least `k` survivors. Each survivor equals the evaluation at its slot.
+   [Selection](reed_solomon_erasure/specs/Select.antt) counts the survivors and tracks which
+   positions and rows the loop has kept. Under `Known` it finishes with `k` distinct samples.
+5. The [executable proof](reed_solomon_erasure/proofs/Storage.antt) connects this selection to
+   `from_samples`. At each iteration the output prefix equals the original polynomial evaluated
+   at every index so far. With `Known` the function must succeed and return exactly that stripe.
+   The first `k` rows thus recover the original data when the original nodes are `0..k`.
+
+Even outside `Known`, any returned stripe has the required count and matches the supplied rows.
+We do not claim a full characterization of rejection for `ShardCodec`. Its `encode` and `verify`
+wrappers have count contracts. Their functional behavior, including detection of conflicting
+parity and malformed widths, is tested. No proof assumes that an arbitrary set of received
+bytes came from the intended writer.
+
+## Specialized 2+2 recovery
+
+The [fixed specification](reed_solomon_erasure/specs/StripeCode.antt) uses two data shards
+A, B and two parity shards P, Q.
+
+### From the field to one column
 
 A byte is a polynomial over GF(2). Bit 0 is the constant term. Addition is XOR. Multiplication by X
 shifts the coefficients left. If bit 7 was set, reduce the carry modulo
@@ -36,7 +80,7 @@ actual 256-entry constants. It checks that looking up the product returns the or
 possible argument, including zero. A separate induction extracts the fact at any requested byte.
 The other identities follow from XOR cancellation and associativity.
 
-## From one column to all shards
+### From one column to all shards
 
 `Code` requires equal, positive lengths and both parity equations at every position. The
 [loop invariant](reed_solomon_erasure/proofs/Invariants.antt) relates every pair of bytes already
@@ -60,7 +104,7 @@ The [worked caller](example/proofs/Lib.antt) instantiates the theorem after remo
 ## What must be trusted
 
 - To conclude that recovered bytes are the **original** ones, the supplied shards must be the correct
-  survivors from one encoded stripe in the specified order. Two wrong but well-shaped survivors can
+  survivors from one encoded stripe in the specified order. Exactly `k` wrong but well-shaped survivors can
   determine a different codeword. A parity check cannot authenticate provenance.
 - The verified scope is the Rattle library and the contract of the example's `recover` function.
   Its `main` prints the result. Tests and benchmarks supply evidence on particular runs. Rust, Cargo

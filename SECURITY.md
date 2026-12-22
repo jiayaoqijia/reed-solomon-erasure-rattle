@@ -14,6 +14,8 @@ that should violate a contract, or a memory safety issue. For a problem specific
 ## Limits
 
 Recovery assumes that the surviving rows belong to one correctly encoded stripe. The caller identifies
-missing rows. Two available rows alone cannot establish whether the original data were corrupted. The
+missing rows. Exactly `k` available rows cannot establish whether the original data were corrupted.
+Validate the shard count, row widths and memory budget before allocating a stripe. The decoder
+allocates the entire output. Field lookups depend on the data and carry no timing guarantee. The
 verification covers no storage devices, persistence, backup procedure or integrity mechanism.
 See [SOUNDNESS.md](SOUNDNESS.md).
