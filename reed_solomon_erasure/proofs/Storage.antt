@@ -4,6 +4,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Storage {𝓁} ⦃this_target : ThisTarget⦄ where
 
+use Rattle.reed_solomon_erasure.specs.Select
 use Rattle.reed_solomon_erasure.crate.needs {𝓁} as goals
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, Some, None, [], ℕ, bit_xor, length, refl, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌++◌, ◌∷◌
@@ -48,3 +49,39 @@ impl-ShardCodec-2-reconstruct-recover-preserved-2 k =
     let same = k.agrees.ensures.value.0 k.if-not-agrees.is in
     (grind, grind (lengths), rw k.push-2.ensures.value
         (extend k.args.inputs.now k.recover.out k.in_ok-next.field-0 k.recover.invariant.2 (grind (same, found))))
+
+pub impl-ShardCodec-2-reconstruct-select-init : goals.impl-ShardCodec-2-reconstruct-select-init-goal
+impl-ShardCodec-2-reconstruct-select-init k =
+    (grind, rw (k.with_capacity-nodes.ensures.value, k.with_capacity-basis.ensures.value)
+        (Select.empty k.fields_of-self.k k.args.inputs.now))
+
+pub impl-ShardCodec-2-reconstruct-select-preserved : goals.impl-ShardCodec-2-reconstruct-select-preserved-goal
+impl-ShardCodec-2-reconstruct-select-preserved k =
+    let cap = k.fields_of-self.k in
+    let inputs = k.args.inputs.now in
+    let s = k.select in
+    let pick = k.after-match-inputs in
+    let found = get_elem?-eq-get_or inputs None {n = s.i} grind in
+    (grind, rw k.i.is (elim pick.branch [
+      inr absent ↦
+         rw (absent.nodes-is, absent.basis-is, absent.width-is)
+           (Select.missing cap inputs s.i s.nodes s.basis s.width s.invariant.1
+              (grind only (found, k.element-inputs.is, absent.in-None.is)))
+    | inl hit ↦
+        let src = hit.in-Some.field-0 in
+        let here : get_or inputs s.i None ≡ Some src =
+            grind only (found, k.element-inputs.is, hit.in-Some.is) in
+        let positive : 0 < length src.now = grind only (hit.if-is_empty.is, hit.is_empty.ensures.value) in
+        let fit : (s.width ≡ 0) ⊎ (length src.now ≡ s.width) = grind only hit.not-then-width-ne0.branch in
+        rw (hit.nodes-is, hit.basis-is, hit.width-is, hit.len-width.ensures.value)
+          (elim hit.if-len-k-in-Some.branch [
+            inl take_it ↦
+              rw (take_it.nodes-is, take_it.basis-is, take_it.push.ensures.value,
+                  take_it.push-then-len-k.ensures.value)
+                (Select.push cap inputs s.i s.nodes s.basis s.width src s.invariant.1 here
+                  (omega (take_it.if-len-k-in-Some.is, hit.len-in-Some.ensures.value)) positive fit)
+          | inr extra ↦ rw (extra.nodes-is, extra.basis-is)
+                (Select.full cap inputs s.i s.nodes s.basis s.width src s.invariant.1 here
+                  (omega (extra.if-len-k-in-Some.is, hit.len-in-Some.ensures.value)) positive fit)
+          ])
+    ]))

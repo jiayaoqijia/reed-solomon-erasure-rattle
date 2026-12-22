@@ -1,0 +1,49 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, None, [], ℕ, length, refl, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌++◌, ◌∷◌
+from Rattle.reed_solomon_erasure.specs.StripeCode use Bytes, at, Input, agrees
+from Rattle.reed_solomon_erasure.specs.Storage use Sources, row
+from Rattle.reed_solomon_erasure.specs.Rows use weights
+from Rattle.reed_solomon_erasure.specs.Evaluation use width_of_line
+from Rattle.reed_solomon_erasure.specs.Recovery use Original, Basis, encode_at, stripe
+from Rattle.reed_solomon_erasure.specs.Select use Selected, Sized, count, width_of, points, sampled
+from native.List use get_or
+from std.Path use ap, sym, ◌∙◌
+
+-- k intact shards determine the rest of a stripe, even when all data
+-- positions are absent. The caller identifies the missing positions.
+abbrev pub Known : ℕ → ℕ → List Input → Bytes → Sources → ℕ → Type 0
+Known k m inputs nodes values w =
+    (length inputs ≡ k + m) × (k ≤ count inputs (length inputs))
+    × (length nodes ≡ k) × Original nodes values w × (0 < w)
+    × ((i : ℕ) → i < length inputs →
+        agrees (get_or inputs i None) (encode_at nodes values w i))
+
+abbrev pub Produced : ℕ → ℕ → List Input → ℕ → List Bytes → Type 0
+Produced k m inputs n out =
+    (nodes : Bytes) (values : Sources) (w : ℕ) → Known k m inputs nodes values w →
+    out ≡ stripe nodes values w n
+
+pub sizes : (k m : ℕ) (inputs : List Input) (nodes : Bytes) (values : Sources) (w : ℕ)
+    → Known k m inputs nodes values w → Sized inputs (length inputs) w
+sizes k m inputs nodes values w ok i a hi eq =
+    ap length (ok.5 i hi a eq) ∙ width_of_line (weights nodes i) values w
+
+pub next : (nodes : Bytes) (values : Sources) (w n : ℕ)
+    → stripe nodes values w (n + 1) ≡ stripe nodes values w n ++ [ encode_at nodes values w n ]
+next nodes values w n =
+    let step : n + 1 ≡ suc n = omega in
+    rw step refl
+
+pub ready : (k m : ℕ) (inputs : List Input) (chosen : Bytes) (basis : Sources) (width : ℕ)
+    (nodes : Bytes) (values : Sources) (w : ℕ) →
+    Selected k inputs (length inputs) chosen basis width →
+    length chosen ≡ k → 0 < k → length inputs ≤ 256 →
+    Known k m inputs nodes values w →
+    (width ≡ w) × Basis chosen basis w nodes values
+ready k m inputs chosen basis width nodes values w old len pos lim ok =
+    (width_of k inputs (length inputs) chosen basis width w old (omega ok.1) (sizes k m inputs nodes values w ok),
+     (ok.3, omega (ok.2, len), old.1, points k inputs (length inputs) chosen basis width old lim,
+      sampled k inputs (length inputs) chosen basis width nodes values w old ok.5))
