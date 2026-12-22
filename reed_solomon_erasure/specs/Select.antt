@@ -1,0 +1,199 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Some, [], ℕ, length, min, inl, inr, refl,
+    ◌+◌, ◌-◌, ◌++◌, ◌∷◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.reed_solomon_erasure.specs.StripeCode use Bytes, at, Input, present, agrees
+from Rattle.reed_solomon_erasure.specs.Storage use Sources, row, line, Room
+from Rattle.reed_solomon_erasure.specs.Rows use Distinct, weights
+from Rattle.reed_solomon_erasure.specs.Polynomial use Points
+from Rattle.reed_solomon_erasure.specs.Evaluation use Sampled
+from native.List use lengths, get_elem?, get_or, get_or-append, get_or-append_right
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front, at_back
+from std.Path use sym, ap, ◌∙◌
+use native.Nat
+
+abbrev pub count : List Input → ℕ → ℕ
+count inputs zero = 0
+count inputs (suc n) = count inputs n + present (get_or inputs n None)
+
+abbrev pub Sized : List Input → ℕ → ℕ → Type 0
+Sized inputs n width =
+  (i : ℕ) (a : RefValue Bytes) → i < n → get_or inputs i None ≡ Some a → length a.now ≡ width
+
+abbrev pub Recorded : List Input → ℕ → Bytes → Sources → Type 0
+Recorded inputs n nodes basis =
+  (p : ℕ) → p < length nodes →
+    (at nodes p < n) × ((a : RefValue Bytes) × (get_or inputs (at nodes p) None ≡ Some a)
+      × (get_elem? basis p ≡ Some a))
+
+-- The selected basis contains one reference per distinct stored position.
+-- Width checks continue after the basis is full.
+abbrev pub Selected : ℕ → List Input → ℕ → Bytes → Sources → ℕ → Type 0
+Selected k inputs n nodes basis width =
+    (length nodes ≡ min k (count inputs n))
+    × (length basis ≡ length nodes)
+    × Distinct nodes
+    × Recorded inputs n nodes basis
+    × (count inputs n ≡ 0 → width ≡ 0)
+    × (0 < count inputs n → 0 < width)
+    × Sized inputs n width
+
+pub empty : (k : ℕ) (inputs : List Input) → Selected k inputs 0 [] [] 0
+empty k inputs =
+    (sym (native.Nat.min-zero k), refl, λ i j hi. absurd omega, λ i hi. absurd omega,
+     λ _. refl, λ h. absurd omega, λ i a hi. absurd omega)
+
+pub next_count : (inputs : List Input) (n : ℕ) →
+    count inputs (n + 1) ≡ count inputs n + present (get_or inputs n None)
+next_count inputs n =
+    let next : n + 1 ≡ suc n = omega in
+    rw next refl
+
+later : (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources)
+    → Recorded inputs n nodes basis → Recorded inputs (n + 1) nodes basis
+later inputs n nodes basis old i hi = (omega (old i hi).0, (old i hi).1)
+
+pub missing : (k : ℕ) (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources) (width : ℕ)
+    → Selected k inputs n nodes basis width → get_or inputs n None ≡ None
+    → Selected k inputs (n + 1) nodes basis width
+missing k inputs n nodes basis width old absent =
+    let same : count inputs (n + 1) ≡ count inputs n =
+        rw (next_count inputs n, absent) omega in
+    (rw same old.0, old.1, old.2, later inputs n nodes basis old.3,
+     rw same old.4, rw same old.5, λ i a hi found.
+       let ne : i ≢ n = grind only (found, absent) in
+       let earlier : i < n = omega (hi, ne) in
+       old.6 i a earlier found)
+
+positive : (inputs : List Input) (n i : ℕ) (a : RefValue Bytes) → i < n → get_or inputs i None ≡ Some a → 0 < count inputs n
+positive inputs zero i a hi found = absurd omega
+positive inputs (suc n) i a hi found =
+    let split : (i ≡ n) ⊎ (i < n) = omega in
+    elim split [
+      inl end ↦ let h : get_or inputs n None ≡ Some a = grind in rw h omega
+    | inr earlier ↦ omega (positive inputs n i a earlier found)
+    ]
+
+-- The previous widths agree even if this is the first available row.
+extend : (k : ℕ) (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources)
+    (width : ℕ) (src : RefValue Bytes) → Selected k inputs n nodes basis width
+    → get_or inputs n None ≡ Some src → (width ≡ 0) ⊎ (length src.now ≡ width)
+    → Sized inputs (n + 1) (length src.now)
+extend k inputs n nodes basis width src old present_n fit i a hi found =
+    let split : (i ≡ n) ⊎ (i < n) = omega in
+    elim split [
+      inl end ↦ grind only (end, present_n, found)
+    | inr earlier ↦
+        let previous = old.6 i a earlier found in
+        let any : 0 < count inputs n = positive inputs n i a earlier found in
+        grind only (old.5 any, fit, previous)
+    ]
+
+last : (nodes : Bytes) (n : ℕ) → at (nodes ++ [ n ]) (length nodes) ≡ n
+last nodes n =
+    let zero_offset : length nodes - length nodes ≡ 0 = omega in
+    rw (get_or-append_right nodes [ n ] 0 (length nodes) (omega), zero_offset) refl
+
+fresh : (nodes : Bytes) (n : ℕ) → Distinct nodes → ((i : ℕ) → i < length nodes → at nodes i < n)
+    → Distinct (nodes ++ [ n ])
+fresh nodes n old bound i j hi hj apart =
+    let cut = length nodes in
+    let len : length (nodes ++ [ n ]) ≡ cut + 1 = grind lengths in
+    let left : (i ≡ cut) ⊎ (i < cut) = omega in
+    let right : (j ≡ cut) ⊎ (j < cut) = omega in
+    elim left [
+      inl li ↦
+        let prev : j < cut = omega in
+        rw (li, last nodes n, get_or-append nodes [ n ] 0 j prev) (omega (bound j prev))
+    | inr pi ↦ elim right [
+        inl lj ↦ rw (lj, last nodes n, get_or-append nodes [ n ] 0 i pi) (omega (bound i pi))
+      | inr pj ↦ rw (get_or-append nodes [ n ] 0 i pi, get_or-append nodes [ n ] 0 j pj)
+          (old i j pi pj apart)
+      ]
+    ]
+
+record_more : (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources) (src : RefValue Bytes)
+    → length basis ≡ length nodes → Recorded inputs n nodes basis → get_or inputs n None ≡ Some src
+    → Recorded inputs (n + 1) (nodes ++ [ n ]) (basis ++ [ src ])
+record_more inputs n nodes basis src len old match_n i hi =
+    let next : length (nodes ++ [ n ]) ≡ length nodes + 1 = grind lengths in
+    let split : (i ≡ length nodes) ⊎ (i < length nodes) = omega in
+    elim split [
+      inl end ↦ rw (end, last nodes n)
+        (omega, (src, match_n, at_back basis [ src ] (length nodes) 0 (omega len)))
+    | inr prior ↦
+        let seen = old i prior in
+        rw (get_or-append nodes [ n ] 0 i prior, at_front basis [ src ] i (omega (prior, len)))
+           (omega seen.0, seen.1)
+    ]
+
+pub push : (k : ℕ) (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources)
+    (width : ℕ) (src : RefValue Bytes) → Selected k inputs n nodes basis width
+    → get_or inputs n None ≡ Some src → length nodes < k → 0 < length src.now
+    → (width ≡ 0) ⊎ (length src.now ≡ width)
+    → Selected k inputs (n + 1) (nodes ++ [ n ]) (basis ++ [ src ]) (length src.now)
+push k inputs n nodes basis width src old found under nonempty fit =
+    let more : count inputs (n + 1) ≡ count inputs n + 1 =
+        rw (next_count inputs n, found) refl in
+    (grind only (lengths, old.0, more, under), grind only (lengths, old.1),
+     fresh nodes n old.2 (λ i hi. (old.3 i hi).0),
+     record_more inputs n nodes basis src old.1 old.3 found, λ h. absurd (omega (h, more)),
+     λ _. nonempty, extend k inputs n nodes basis width src old found fit)
+
+pub full : (k : ℕ) (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources)
+    (width : ℕ) (src : RefValue Bytes) → Selected k inputs n nodes basis width
+    → get_or inputs n None ≡ Some src → k ≤ length nodes → 0 < length src.now
+    → (width ≡ 0) ⊎ (length src.now ≡ width)
+    → Selected k inputs (n + 1) nodes basis (length src.now)
+full k inputs n nodes basis width src old found filled nonempty fit =
+    let more : count inputs (n + 1) ≡ count inputs n + 1 =
+        rw (next_count inputs n, found) refl in
+    (omega (old.0, more, filled), old.1, old.2, later inputs n nodes basis old.3,
+     λ h. absurd (omega (h, more)), λ _. nonempty, extend k inputs n nodes basis width src old found fit)
+
+pub points : (k : ℕ) (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources) (width : ℕ)
+    → Selected k inputs n nodes basis width → n ≤ 256 → Points (length nodes) (at nodes)
+points k inputs n nodes basis width old bound = (λ i hi. omega ((old.3 i hi).0, bound), old.2)
+
+pub sampled : (k : ℕ) (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources)
+    (width : ℕ) (original : Bytes) (original_rows : Sources) (w : ℕ)
+    → Selected k inputs n nodes basis width
+    → ((i : ℕ) → i < n → agrees (get_or inputs i None) (line (weights original i) original_rows w))
+    → Sampled original original_rows w nodes basis
+sampled k inputs n nodes basis width original original_rows w old valid i hi =
+    let entry = old.3 i hi in
+    let a = entry.1.0 in
+    let src : row basis i ≡ a.now = rw entry.1.2 refl in
+    src ∙ valid (at nodes i) entry.0 a entry.1.1
+
+cases : (slot : Input) → (slot ≡ None) ⊎ ((a : RefValue Bytes) × (slot ≡ Some a))
+cases None = inl refl
+cases (Some a) = inr (a, refl)
+
+same_width : (inputs : List Input) (n u v : ℕ) → 0 < count inputs n → Sized inputs n u → Sized inputs n v → u ≡ v
+same_width inputs zero u v pos one two = absurd omega
+same_width inputs (suc n) u v pos one two =
+    elim (cases (get_or inputs n None)) [
+      inl none ↦
+        let eq : count inputs (suc n) ≡ count inputs n = rw none omega in
+        let before : 0 < count inputs n = omega (pos, eq) in
+        same_width inputs n u v before (λ i a hi. one i a (omega hi)) (λ i a hi. two i a (omega hi))
+    | inr entry ↦ sym (one n entry.0 (omega) entry.1) ∙ two n entry.0 (omega) entry.1
+    ]
+
+pub width_of : (k : ℕ) (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources)
+    (width w : ℕ) → Selected k inputs n nodes basis width → 0 < count inputs n → Sized inputs n w → width ≡ w
+width_of k inputs n nodes basis width w old any valid = same_width inputs n width w any old.6 valid
+
+pub room : (k : ℕ) (inputs : List Input) (n : ℕ) (nodes : Bytes) (basis : Sources) (width : ℕ)
+    → Selected k inputs n nodes basis width → Room (length nodes) basis width
+room k inputs n nodes basis width old =
+    (old.1, λ i hi.
+      let entry = old.3 i hi in
+      let a = entry.1.0 in
+      let src : row basis i ≡ a.now = rw entry.1.2 refl in
+      rw src (omega (old.6 (at nodes i) a entry.0 entry.1.1)))

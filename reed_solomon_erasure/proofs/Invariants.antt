@@ -12,6 +12,7 @@ from Rattle.reed_solomon_erasure.specs.Rows use product, prefix
 from RattleGenerated.Prelude use ◌≡◌
 
 
+from Rattle.reed_solomon_erasure.specs.Select use Selected
 from Rattle.reed_solomon_erasure.specs.Storage use dot, line, Kept
 
 
@@ -49,7 +50,8 @@ interpolate = record {
 
 abbrev pub impl-ShardCodec-2-reconstruct : request.impl-ShardCodec-2-reconstruct-given
 impl-ShardCodec-2-reconstruct = record {
-  select = λ s. s.i ≤ length s.inputs.now;
+  select = λ s. (s.i ≤ length s.inputs.now)
+    × Selected s.fields_of-self.k s.inputs.now s.i s.nodes s.basis s.width;
   select-measure = λ s. length s.inputs - s.i;
   recover = λ s. (s.j ≤ length s.inputs.now) × (length s.out ≡ s.j) × Kept s.inputs.now s.out;
   recover-measure = λ s. length s.inputs - s.j;

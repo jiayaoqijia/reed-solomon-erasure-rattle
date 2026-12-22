@@ -16,3 +16,5 @@ pub mod Polynomial
 pub mod Evaluation
 pub mod Recovery
 unfoldable pub from Recovery use Basis, encode_at
+pub mod Select
+pub mod Complete
