@@ -1,0 +1,115 @@
+-- Copyright 2026 The reed-solomon-erasure-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Some, [], ℕ, length, refl, inl, inr,
+    ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌++◌, ◌∷◌, ◌⊎◌
+from Rattle.reed_solomon_erasure.specs.StripeCode use Bytes, Input, at, present, agrees
+from Rattle.reed_solomon_erasure.specs.Storage use Sources, row
+from Rattle.reed_solomon_erasure.specs.Identity use copy_selected, Small
+from Rattle.reed_solomon_erasure.specs.Recovery use Original, encode_at
+from Rattle.reed_solomon_erasure.specs.Complete use Known
+from Rattle.reed_solomon_erasure.specs.Select use count
+from native.List use lengths, get_elem?, elements, get_or, get_or-append, get_or-append_right
+from std.Path use sym, ap, ◌∙◌
+
+-- A prefix copied from the data, padded with missing slots beyond its end.
+from Rattle.reed_solomon_erasure.specs.Evaluation use width_of_line
+from Rattle.reed_solomon_erasure.specs.Rows use weights
+from RattleOwnership.References use RefValue
+
+abbrev pub Packed : Sources → List Input → ℕ → Type 0
+Packed xs slots n = (length slots ≡ n)
+    × ((i : ℕ) → i < n → get_or slots i None ≡ get_elem? xs i)
+
+pub extend : (xs : Sources) (slots : List Input) (n : ℕ) (x : Input) →
+    Packed xs slots n → get_elem? xs n ≡ x → Packed xs (slots ++ [ x ]) (n + 1)
+extend xs slots n x old same =
+    (grind (lengths, old.0), λ i hi.
+     elim (let split : (i < n) ⊎ (i ≡ n) = omega in split) [
+       inl before ↦ get_or-append slots [ x ] None i (omega old.0) ∙ old.1 i before
+     | inr last ↦
+        let off : n - length slots ≡ 0 = omega old.0 in
+        rw (last, get_or-append_right slots [ x ] None n (omega old.0), off) (sym same)
+     ])
+
+-- Positive width, same-sized byte rows, exactly k inputs.
+abbrev pub Data : ℕ → Sources → ℕ → Type 0
+Data k xs w = (length xs ≡ k) × (0 < w)
+   × ((i : ℕ) → i < k → (length (row xs i) ≡ w) × Small (row xs i))
+
+abbrev pub nodes : ℕ → Bytes
+nodes zero = []
+nodes (suc n) = nodes n ++ [ n ]
+
+size : (n : ℕ) → length (nodes n) ≡ n
+size zero = refl
+size (suc n) = grind (lengths, size n)
+
+index : (n i : ℕ) → i < n → at (nodes n) i ≡ i
+index zero i h = absurd omega
+index (suc n) i h =
+    let len = size n in
+    elim (let split : (i < n) ⊎ (i ≡ n) = omega in split) [
+      inl before ↦ get_or-append (nodes n) [ n ] 0 i (omega len) ∙ index n i before
+    | inr last ↦
+       let off : i - length (nodes n) ≡ 0 = omega len in
+       rw (get_or-append_right (nodes n) [ n ] 0 i (omega len), off) (sym last)
+    ]
+
+present_at : (xs : Sources) (i : ℕ) → i < length xs → present (get_elem? xs i) ≡ 1
+present_at [] i h = absurd omega
+present_at (x ∷ xs) zero h = refl
+present_at (x ∷ xs) (suc i) h = present_at xs i (omega h)
+
+enough : (xs : Sources) (slots : List Input) (n : ℕ) →
+    Packed xs slots (length slots) → n ≤ length slots →
+    (k : ℕ) → k ≤ length xs → k ≤ n → k ≤ count slots n
+enough xs slots zero pack lim k hk le = omega
+enough xs slots (suc n) pack lim k hk le =
+    elim (let split : (k ≤ n) ⊎ (k ≡ suc n) = omega in split) [
+      inl done ↦ omega (enough xs slots n pack (omega lim) k hk done)
+    | inr last ↦
+       let ih = enough xs slots n pack (omega lim) n (omega (hk, last)) omega in
+       rw (pack.1 n lim, present_at xs n (omega (hk, last))) (omega (last, ih))
+    ]
+
+pub complete : (k m : ℕ) (xs : Sources) (slots : List Input) (w : ℕ) →
+    k ≤ 256 → Data k xs w → Packed xs slots (k + m) → Known k m slots (nodes k) xs w
+complete k m xs slots w bound valid packed =
+    let len = size k in
+    let orig : Original (nodes k) xs w =
+        (omega (valid.0, len),
+         (λ i hi. rw (index k i (omega (hi, len))) (omega (hi, len, bound)),
+          λ i j hi hj diff. rw (index k i (omega (hi, len)), index k j (omega (hj, len))) diff),
+         λ i hi. valid.2 i (omega (hi, len))) in
+    (packed.0, enough xs slots (length slots) (refl, λ i hi. packed.1 i (omega (hi, packed.0))) omega k (omega valid.0) (omega packed.0),
+     len, orig, valid.1, λ i hi a found.
+       let hit : get_elem? xs i ≡ Some a = sym (packed.1 i (omega (hi, packed.0))) ∙ found in
+       let small : i < k = grind (elements, valid.0, hit) in
+       let h : i < length (nodes k) = omega (small, len) in
+       let copied = copy_selected (nodes k) xs i orig.1.1 h (valid.2 i small).1 in
+       let same : row xs i ≡ a.now = rw hit refl in
+       sym same ∙ sym (rw (index k i small, (valid.2 i small).0) at copied))
+
+-- A full stripe with no missing entries.
+abbrev pub Full : ℕ → ℕ → Sources → Bytes → Sources → ℕ → Type 0
+Full k m xs points values w =
+    (length xs ≡ k + m) × (length points ≡ k) × Original points values w × (0 < w)
+    × ((i : ℕ) → i < length xs → agrees (get_elem? xs i) (encode_at points values w i))
+
+pub full_known : (k m : ℕ) (xs : Sources) (slots : List Input) (points : Bytes) (values : Sources) (w : ℕ) →
+    Full k m xs points values w → Packed xs slots (length xs) → Known k m slots points values w
+full_known k m xs slots points values w good packed =
+    (packed.0 ∙ good.0,
+     enough xs slots (length slots) (refl, λ i hi. packed.1 i (omega (hi, packed.0))) omega k (omega good.0) (omega (good.0, packed.0)),
+     good.1, good.2, good.3, λ i hi.
+       let lt : i < length xs = omega (packed.0, hi) in
+       rw (packed.1 i lt) (good.4 i lt))
+
+
+pub width : (k m : ℕ) (xs : Sources) (points : Bytes) (values : Sources) (w : ℕ) →
+    Full k m xs points values w → (i : ℕ) (a : RefValue Bytes) → i < length xs →
+    get_elem? xs i ≡ Some a → length a.now ≡ w
+width k m xs points values w good i a h hit =
+    ap length (good.4 i h a hit) ∙ width_of_line (weights points i) values w

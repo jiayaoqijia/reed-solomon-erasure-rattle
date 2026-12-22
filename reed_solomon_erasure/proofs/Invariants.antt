@@ -17,6 +17,9 @@ from Rattle.reed_solomon_erasure.specs.Complete use Produced
 from Rattle.reed_solomon_erasure.specs.Storage use dot, line, Kept
 
 
+from Rattle.reed_solomon_erasure.specs.Systematic use Packed
+from RattleGenerated.Prelude use ◌+◌
+
 abbrev pub transform : request.transform-given
 transform = record {
   columns = λ now. (now.i ≤ length now.left.now)
@@ -57,4 +60,17 @@ impl-ShardCodec-2-reconstruct = record {
   recover = λ s. (s.j ≤ length s.inputs.now) × (length s.out ≡ s.j) × Kept s.inputs.now s.out
     × Produced s.fields_of-self.k s.fields_of-self.m s.inputs.now s.j s.out;
   recover-measure = λ s. length s.inputs - s.j;
+}
+
+
+abbrev pub impl-ShardCodec-2-encode : request.impl-ShardCodec-2-encode-given
+impl-ShardCodec-2-encode = record {
+  pack = λ s. (s.i ≤ s.fields_of-self.k + s.fields_of-self.m) × Packed s.inputs.now s.stripe s.i;
+  pack-measure = λ s. 256 - s.i;
+}
+
+abbrev pub impl-ShardCodec-2-verify : request.impl-ShardCodec-2-verify-given
+impl-ShardCodec-2-verify = record {
+  check = λ s. (s.i ≤ length s.inputs.now) × Packed s.inputs.now s.stripe s.i;
+  check-measure = λ s. length s.inputs - s.i;
 }

@@ -7,6 +7,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Field
 pub mod Rows
 pub mod Storage
+pub mod Systematic
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from RattleGenerated.Prelude use
